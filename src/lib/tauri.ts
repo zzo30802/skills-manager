@@ -290,7 +290,10 @@ export const deleteManagedSkill = (skillId: string) =>
 
 export interface BatchDeleteSkillsResult {
   deleted: number;
+  /** Ids that were not deleted. */
   failed: string[];
+  /** Why each of `failed` was not deleted, in the same order. */
+  errors: string[];
 }
 
 export interface InstallLocalResult {

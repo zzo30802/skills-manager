@@ -2157,8 +2157,8 @@ fn run_remove(
     }
 
     let result = cmd::delete_managed_skills_by_ids(store, &ids).map_err(map_app_err)?;
-    for missing in result.failed {
-        failed.push(format!("{missing}: not found"));
+    for (id, reason) in result.failed.iter().zip(&result.errors) {
+        failed.push(format!("{id}: {reason}"));
     }
     Ok(RemoveReport {
         ok: true,

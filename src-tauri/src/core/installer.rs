@@ -4,6 +4,7 @@ use walkdir::WalkDir;
 
 use super::central_repo;
 use super::content_hash;
+use super::repo_library;
 use super::skill_metadata::{self, sanitize_skill_name};
 use super::sync_engine;
 
@@ -180,6 +181,9 @@ pub fn install_skill_dir_to_destination(
     }
 
     sync_engine::ensure_dst_not_inside_src(source, destination)?;
+    // The destination is removed and rebuilt below; inside a user's clone
+    // that would take their files (and `.git`, at a clone's root) with it.
+    repo_library::ensure_path_not_in_repo(destination, "replace")?;
 
     if destination.exists() {
         std::fs::remove_dir_all(destination)

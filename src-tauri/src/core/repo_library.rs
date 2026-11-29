@@ -14,6 +14,7 @@ use walkdir::WalkDir;
 
 use super::central_repo;
 use super::content_hash;
+use super::error::AppError;
 use super::repo_lock::RepoLock;
 use super::skill_metadata;
 use super::skill_store::{SkillRecord, SkillStore};
@@ -120,6 +121,39 @@ pub fn enclosing_repo_root(path: &Path, library_root: &Path) -> Option<PathBuf> 
 /// Whether `path` lies inside a clone in the current library.
 pub fn is_inside_repo(path: &Path) -> bool {
     enclosing_repo_root(path, &central_repo::skills_dir()).is_some()
+}
+
+/// Refuse to replace, delete or rewrite `path` when it lies inside a clone.
+///
+/// The last line of defence for the user's clones, checked where a library
+/// folder is actually removed or swapped (the installer, the staged swap
+/// behind update / reimport / set-source, and delete), so it holds whatever
+/// the source type says and whichever command got there.
+pub fn ensure_path_not_in_repo(path: &Path, action: &str) -> Result<(), AppError> {
+    let library_root = central_repo::skills_dir();
+    match enclosing_repo_root(path, &library_root) {
+        Some(root) => Err(AppError::invalid_input(format!(
+            "Refusing to {action} {}: it is inside the git repository {}, whose files Skills \
+             Manager never changes. Use git in that repository instead.",
+            path.display(),
+            root.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a content-replacing operation (update, reimport, set source,
+/// relink) on a skill that belongs to a clone, before any work or network
+/// access starts.
+pub fn ensure_skill_not_in_repo(skill: &SkillRecord, action: &str) -> Result<(), AppError> {
+    if skill.source_type == SOURCE_TYPE_REPO {
+        return Err(AppError::invalid_input(format!(
+            "Cannot {action} '{}': it is a Git project skill, versioned in its own repository. \
+             Use git in that repository instead.",
+            skill.name
+        )));
+    }
+    ensure_path_not_in_repo(Path::new(&skill.central_path), action)
 }
 
 /// Remove `user[:password]@` from a URL so a token pasted into a clone URL is

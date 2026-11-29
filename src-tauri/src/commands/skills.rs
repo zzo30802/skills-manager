@@ -13,7 +13,7 @@ use crate::core::{
     error::AppError,
     file_manager, git_fetcher,
     install_cancel::InstallCancelRegistry,
-    installer, path_guard,
+    installer, path_guard, repo_library,
     repo_lock::RepoLock,
     scanner, scenario_service,
     skill_metadata::{self, is_valid_skill_dir},
@@ -190,7 +190,10 @@ pub struct BatchUpdateSkillsResult {
 #[derive(Debug, Serialize)]
 pub struct BatchDeleteSkillsResult {
     pub deleted: usize,
+    /// Ids that were not deleted.
     pub failed: Vec<String>,
+    /// Why each of `failed` was not deleted, in the same order.
+    pub errors: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -967,6 +970,8 @@ pub async fn rescan_library_repos(
     .await?
 }
 
+const SKILL_NOT_FOUND: &str = "Skill not found";
+
 #[tauri::command]
 pub async fn delete_managed_skill(
     skill_id: String,
@@ -974,9 +979,14 @@ pub async fn delete_managed_skill(
 ) -> Result<(), AppError> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = delete_managed_skills_by_ids(&store, &[skill_id.clone()])?;
+        let result = delete_managed_skills_by_ids(&store, std::slice::from_ref(&skill_id))?;
         if result.deleted == 0 {
-            return Err(AppError::not_found("Skill not found"));
+            // Say why: a refusal (outside the library, inside a clone) is not
+            // "not found".
+            return Err(match result.errors.into_iter().next() {
+                Some(reason) if reason != SKILL_NOT_FOUND => AppError::invalid_input(reason),
+                _ => AppError::not_found(SKILL_NOT_FOUND),
+            });
         }
         Ok(())
     })
@@ -1000,6 +1010,7 @@ pub fn delete_managed_skills_by_ids(
     sync_metadata::with_repo_lock("delete skills", || {
         let mut deleted = 0;
         let mut failed = Vec::new();
+        let mut errors = Vec::new();
 
         for skill_id in skill_ids {
             let Some(skill) = store.get_skill_by_id(skill_id)? else {
@@ -1009,17 +1020,21 @@ pub fn delete_managed_skills_by_ids(
                         .fail("not found"),
                 );
                 failed.push(skill_id.clone());
+                errors.push(SKILL_NOT_FOUND.to_string());
                 continue;
             };
 
             // Checked before anything is removed, deployments included.
-            if let Err(error) = library_dir(&skill.central_path) {
+            if let Err(error) = library_dir(&skill.central_path)
+                .and_then(|dir| repo_library::ensure_path_not_in_repo(&dir, "delete"))
+            {
                 store.log_audit(
                     AuditDraft::new("remove")
                         .skill(skill_id.clone(), skill.name.clone())
                         .fail(error.to_string()),
                 );
                 failed.push(skill_id.clone());
+                errors.push(error.to_string());
                 continue;
             }
 
@@ -1049,7 +1064,11 @@ pub fn delete_managed_skills_by_ids(
             sync_metadata::write_all_from_db_unlocked(store)?;
         }
 
-        Ok(BatchDeleteSkillsResult { deleted, failed })
+        Ok(BatchDeleteSkillsResult {
+            deleted,
+            failed,
+            errors,
+        })
     })
     .map_err(AppError::db)
 }
@@ -2152,6 +2171,7 @@ pub async fn relink_local_skill_source(
             .map_err(AppError::db)?
             .ok_or_else(|| AppError::not_found("Skill not found"))?;
 
+        repo_library::ensure_skill_not_in_repo(&skill, "relink")?;
         if !matches!(skill.source_type.as_str(), "local" | "import") {
             return Err(AppError::invalid_input(
                 "Only local skills can relink source paths",
@@ -2377,6 +2397,7 @@ pub fn update_git_skill_internal(
         .map_err(AppError::db)?
         .ok_or_else(|| AppError::not_found("Skill not found"))?;
 
+    repo_library::ensure_skill_not_in_repo(&skill, "update")?;
     if !matches!(skill.source_type.as_str(), "git" | "skillssh") {
         return Err(AppError::invalid_input(
             "Only git-based skills can be updated",
@@ -2640,6 +2661,10 @@ pub fn set_git_source_internal(
         .map_err(AppError::db)?
         .ok_or_else(|| AppError::not_found("Skill not found"))?;
 
+    // Before anything reaches the network: a Git project skill never takes
+    // another source, which would replace its files.
+    repo_library::ensure_skill_not_in_repo(&skill, "set the source of")?;
+
     // Validate before parsing: resolving a GitHub tree URL runs `ls-remote`, so
     // an unvalidated URL would reach the network first. `install` validates its
     // raw input the same way.
@@ -2820,6 +2845,7 @@ pub fn reimport_local_skill_internal(
         .map_err(AppError::db)?
         .ok_or_else(|| AppError::not_found("Skill not found"))?;
 
+    repo_library::ensure_skill_not_in_repo(&skill, "reimport")?;
     if !matches!(skill.source_type.as_str(), "local" | "import") {
         return Err(AppError::invalid_input(
             "Only local skills can be reimported",
@@ -3162,6 +3188,14 @@ pub fn check_skill_update_internal_with_remote(
         // A website snapshot has no revision to compare against; it stays
         // `local_only` rather than turning `unknown` on every check.
         "well-known" => {}
+        // Versioned by the user in their clone: the app never updates it, so
+        // there is nothing to check. Never `update_available`, which is what
+        // the auto-updater acts on.
+        repo_library::SOURCE_TYPE_REPO => {
+            store
+                .update_skill_check_state(&skill.id, None, "local_only", None)
+                .map_err(AppError::db)?;
+        }
         _ => {
             store
                 .update_skill_check_state(&skill.id, None, "unknown", None)
@@ -3524,6 +3558,10 @@ pub fn staged_path_for(central_path: &str) -> Result<PathBuf, AppError> {
 }
 
 pub fn swap_skill_directory(staged_path: &Path, current_path: &Path) -> Result<(), AppError> {
+    if let Err(err) = repo_library::ensure_path_not_in_repo(current_path, "replace") {
+        let _ = remove_path_if_exists(staged_path);
+        return Err(err);
+    }
     let backup_path = current_path.with_file_name(format!(
         ".{}.backup-{}",
         current_path
@@ -5471,5 +5509,128 @@ mod tests {
             .iter()
             .all(|f| f.relative_path != "link.txt"));
         assert!(read_skill_file_in(&skill, "link.txt").is_err());
+    }
+
+    // ── Git project (`repo`) skills: never replaced or deleted ──
+
+    /// A clone in the library holding one skill, recorded as `source_type`.
+    fn skill_in_clone(repo: &TestRepo, source_type: &str) -> (PathBuf, PathBuf, SkillRecord) {
+        let clone = central_repo::skills_dir().join("skills-ios");
+        fs::create_dir_all(&clone).unwrap();
+        git2::Repository::init(&clone).unwrap();
+        let dir = clone.join("swiftui-review");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: swiftui-review\n---\nmine\n",
+        )
+        .unwrap();
+        let mut record = sample_skill("repo-skill", "swiftui-review", &dir);
+        record.source_type = source_type.to_string();
+        record.source_ref = Some("https://example.invalid/me/skills-ios.git".to_string());
+        record.source_subpath = Some("swiftui-review".to_string());
+        repo.store.insert_skill(&record).unwrap();
+        (clone, dir, record)
+    }
+
+    fn assert_untouched(clone: &Path, dir: &Path) {
+        assert_eq!(
+            fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+            "---\nname: swiftui-review\n---\nmine\n"
+        );
+        assert!(clone.join(".git").is_dir());
+    }
+
+    #[test]
+    fn repo_skills_refuse_update_reimport_and_set_source_without_touching_files() {
+        let repo = test_repo();
+        let (clone, dir, record) = skill_in_clone(&repo, repo_library::SOURCE_TYPE_REPO);
+
+        let update = update_git_skill_internal(&repo.store, &record.id, None, None, None);
+        assert!(update.unwrap_err().message.contains("Git project skill"));
+        let reimport = reimport_local_skill_internal(&repo.store, &record.id, None);
+        assert!(reimport.unwrap_err().message.contains("Git project skill"));
+        // `force` must not get past it either. The URL is unreachable, so an
+        // error about the network would mean the guard came too late.
+        let set_source = set_git_source_internal(
+            &repo.store,
+            &record.id,
+            "https://example.invalid/other/repo.git",
+            None,
+            None,
+            None,
+            true,
+            false,
+        );
+        assert!(set_source
+            .unwrap_err()
+            .message
+            .contains("Git project skill"));
+
+        assert_untouched(&clone, &dir);
+        let after = repo.store.get_skill_by_id(&record.id).unwrap().unwrap();
+        assert_eq!(after.source_type, repo_library::SOURCE_TYPE_REPO);
+        assert_eq!(after.source_ref, record.source_ref);
+    }
+
+    #[test]
+    fn repo_skill_update_check_reports_local_only_so_auto_update_never_runs() {
+        let repo = test_repo();
+        let (_clone, _dir, record) = skill_in_clone(&repo, repo_library::SOURCE_TYPE_REPO);
+        repo.store
+            .update_skill_check_state(&record.id, None, "unknown", None)
+            .unwrap();
+
+        let dto =
+            check_skill_update_internal_with_remote(&repo.store, &record.id, true, None).unwrap();
+        assert_eq!(dto.update_status, "local_only");
+    }
+
+    #[test]
+    fn any_skill_inside_a_clone_is_protected_whatever_its_recorded_type() {
+        let repo = test_repo();
+        // Recorded as `git` (not converted by the scan): the type check would
+        // let an update through, the location guard must not.
+        let (clone, dir, record) = skill_in_clone(&repo, "git");
+
+        let update = update_git_skill_internal(&repo.store, &record.id, None, None, None);
+        assert!(update
+            .unwrap_err()
+            .message
+            .contains("inside the git repository"));
+
+        let result =
+            delete_managed_skills_by_ids(&repo.store, std::slice::from_ref(&record.id)).unwrap();
+        assert_eq!(result.deleted, 0);
+        assert_eq!(result.failed, vec![record.id.clone()]);
+        // The refusal says why, rather than reading as "not found".
+        assert!(result.errors[0].contains("inside the git repository"));
+        assert!(repo.store.get_skill_by_id(&record.id).unwrap().is_some());
+
+        assert_untouched(&clone, &dir);
+    }
+
+    #[test]
+    fn swap_and_installer_refuse_folders_inside_a_clone() {
+        let repo = test_repo();
+        let (clone, dir, _record) = skill_in_clone(&repo, repo_library::SOURCE_TYPE_REPO);
+
+        let staged = central_repo::skills_dir().join(".staged-test");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("SKILL.md"), "replacement").unwrap();
+        assert!(swap_skill_directory(&staged, &dir).is_err());
+        assert!(!staged.exists(), "the staged copy is cleaned up");
+        // The clone's root is the worst case: replacing it would drop `.git`.
+        let staged_root = central_repo::skills_dir().join(".staged-root");
+        fs::create_dir_all(&staged_root).unwrap();
+        assert!(swap_skill_directory(&staged_root, &clone).is_err());
+
+        let source = repo._tmp.path().join("elsewhere");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "replacement").unwrap();
+        assert!(installer::install_skill_dir_to_destination(&source, "x", &dir).is_err());
+        assert!(installer::install_skill_dir_to_destination(&source, "x", &clone).is_err());
+
+        assert_untouched(&clone, &dir);
     }
 }
