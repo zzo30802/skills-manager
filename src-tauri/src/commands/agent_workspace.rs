@@ -246,6 +246,11 @@ fn import_agent_local_skill_to_center(
     let all_targets = store.get_all_targets().unwrap_or_default();
     if let Some(existing) = find_verified_center_match(&skill, &all_managed, &all_targets) {
         let central_path = crate::commands::skills::library_dir(&existing.central_path)?;
+        crate::core::repo_library::ensure_import_into_repo_allowed(
+            &source_path,
+            &central_path,
+            &existing.name,
+        )?;
         let result = installer::install_from_local_to_destination(
             &source_path,
             Some(&existing.name),
@@ -1755,6 +1760,81 @@ mod tests {
         let local_content = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
         assert!(local_content.contains("agent newer"));
 
+        central_repo::set_test_base_dir_override(None);
+    }
+
+    #[test]
+    fn importing_an_agent_copy_over_a_repo_skill_is_refused() {
+        let _guard = central_repo::test_base_dir_lock();
+        let temp = tempfile::tempdir().unwrap();
+        central_repo::set_test_base_dir_override(Some(temp.path().join("center")));
+        let store = SkillStore::new(&temp.path().join("store.db")).unwrap();
+
+        let clone = central_repo::skills_dir().join("skills-ios");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let central = clone.join("local-tool");
+        std::fs::create_dir_all(&central).unwrap();
+        std::fs::write(
+            central.join("SKILL.md"),
+            "---\nname: local-tool\n---\nmine\n",
+        )
+        .unwrap();
+
+        let skills_root = temp.path().join("agent-skills");
+        let agent_copy = skills_root.join("local-tool");
+        std::fs::create_dir_all(&agent_copy).unwrap();
+        std::fs::write(
+            agent_copy.join("SKILL.md"),
+            "---\nname: local-tool\n---\nagent edit\n",
+        )
+        .unwrap();
+
+        let now = chrono::Utc::now().timestamp_millis();
+        store
+            .insert_skill(&SkillRecord {
+                id: "repo-skill".to_string(),
+                name: "local-tool".to_string(),
+                description: None,
+                source_type: crate::core::repo_library::SOURCE_TYPE_REPO.to_string(),
+                // Verified match: the agent copy is this skill's recorded source.
+                source_ref: Some(agent_copy.to_string_lossy().to_string()),
+                source_ref_resolved: None,
+                source_subpath: Some("local-tool".to_string()),
+                source_branch: None,
+                source_revision: None,
+                remote_revision: None,
+                central_path: central.to_string_lossy().to_string(),
+                content_hash: None,
+                enabled: true,
+                created_at: now,
+                updated_at: now,
+                status: "ok".to_string(),
+                update_status: "local_only".to_string(),
+                last_checked_at: None,
+                last_check_error: None,
+            })
+            .unwrap();
+        store
+            .set_setting(
+                "custom_tools",
+                &serde_json::json!([{
+                    "key": "test_agent",
+                    "display_name": "Test Agent",
+                    "skills_dir": skills_root.to_string_lossy(),
+                    "project_relative_skills_dir": ".test-agent/skills"
+                }])
+                .to_string(),
+            )
+            .unwrap();
+
+        let err =
+            import_agent_local_skill_to_center(&store, "test_agent", "local-tool").unwrap_err();
+        assert!(err.message.contains("Git project skill"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(central.join("SKILL.md")).unwrap(),
+            "---\nname: local-tool\n---\nmine\n"
+        );
+        assert!(clone.join(".git").is_dir());
         central_repo::set_test_base_dir_override(None);
     }
 }

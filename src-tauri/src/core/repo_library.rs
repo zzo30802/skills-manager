@@ -171,6 +171,39 @@ pub fn ensure_skill_not_in_repo(skill: &SkillRecord, action: &str) -> Result<(),
     ensure_path_not_in_repo(Path::new(&skill.central_path), action)
 }
 
+/// "Update the library from this copy" (a project's or an agent's) on a
+/// skill that lives in a clone. Changes to a Git project skill are made in
+/// the clone and committed there; a copy is never written over it. A source
+/// that already resolves to the clone's folder (a link deployment) is the
+/// same files, so it is allowed and the import changes nothing.
+pub fn ensure_import_into_repo_allowed(
+    source: &Path,
+    central_path: &Path,
+    name: &str,
+) -> Result<(), AppError> {
+    if !is_inside_repo(central_path) {
+        return Ok(());
+    }
+    let same = matches!(
+        (source.canonicalize(), central_path.canonicalize()),
+        (Ok(a), Ok(b)) if a == b
+    );
+    if same {
+        return Ok(());
+    }
+    Err(import_into_repo_refusal(name, central_path))
+}
+
+/// The refusal for an update-center import whose library skill is in a clone.
+pub fn import_into_repo_refusal(name: &str, central_path: &Path) -> AppError {
+    AppError::invalid_input(format!(
+        "Not updating \"{name}\" in the library: it is a Git project skill in {}. \
+         Make the change in that folder and commit it there; deploy the skill as a link \
+         to edit it in place from a project.",
+        central_path.display()
+    ))
+}
+
 /// Remove `user[:password]@` from a URL so a token pasted into a clone URL is
 /// neither stored nor shown. scp-style SSH remotes (`git@host:owner/repo`)
 /// carry a user name, not a secret, and are kept as they are.

@@ -2117,7 +2117,19 @@ fn resolve_project_import(
 /// The refusal an import plan meets without `force`: overwriting a library
 /// copy whose content differs. Shared so a dry run refuses what the run would.
 pub fn project_import_refusal(plan: &ProjectImportResult, force: bool) -> Option<AppError> {
-    if plan.action != ProjectImportAction::Overwrite || force {
+    if plan.action != ProjectImportAction::Overwrite {
+        return None;
+    }
+    // Before `force`: a Git project skill is never overwritten from a copy.
+    // A project link to it reads as `Unchanged` and never gets here.
+    if let Some(central) = plan.central_path.as_deref().map(Path::new) {
+        if crate::core::repo_library::is_inside_repo(central) {
+            return Some(crate::core::repo_library::import_into_repo_refusal(
+                &plan.name, central,
+            ));
+        }
+    }
+    if force {
         return None;
     }
     Some(AppError::target_conflict(
@@ -3530,5 +3542,51 @@ mod project_plan_tests {
         apply_project_deploy(&fx.store, &plan).unwrap();
         let target = fx.repo.join(".agents/skills/demo");
         assert!(fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
+    }
+
+
+    /// A library skill inside a clone, recorded as a Git project skill.
+    fn repo_library_skill(fx: &Fixture) -> SkillRecord {
+        fs::create_dir_all(central_repo::skills_dir().join("skills-ios/.git")).unwrap();
+        let mut record = library_skill(fx, "s-repo", "skills-ios/demo", "# Mine");
+        record.source_type = crate::core::repo_library::SOURCE_TYPE_REPO.to_string();
+        fx.store.upsert_skill(&record).unwrap();
+        record
+    }
+
+    #[test]
+    fn update_center_never_overwrites_a_repo_skill_even_with_force() {
+        let fx = fixture(&["claude_code"]);
+        fx.store.set_setting("sync_mode", "copy").unwrap();
+        let demo = repo_library_skill(&fx);
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&demo]), &["claude_code".into()]).unwrap();
+        apply_project_deploy(&fx.store, &plan).unwrap();
+        fs::write(fx.repo.join(".claude/skills/demo/SKILL.md"), "---\nname: demo\n---\n# Edited copy\n").unwrap();
+        let library_file = Path::new(&demo.central_path).join("SKILL.md");
+        let before = fs::read_to_string(&library_file).unwrap();
+
+        for force in [false, true] {
+            let err = import_project_skill_to_center_internal(&fx.store, fx.project_id.clone(), "demo".into(), "claude_code".into(), force).unwrap_err();
+            assert!(err.message.contains("Git project skill"), "force={force}: {err}");
+        }
+        assert_eq!(fs::read_to_string(&library_file).unwrap(), before);
+        assert!(central_repo::skills_dir().join("skills-ios/.git").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_center_on_a_linked_repo_skill_changes_nothing() {
+        let fx = fixture(&["claude_code"]);
+        let demo = repo_library_skill(&fx);
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&demo]), &["claude_code".into()]).unwrap();
+        apply_project_deploy(&fx.store, &plan).unwrap();
+        let link = fx.repo.join(".claude/skills/demo");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        // Edited through the link: that is the clone itself.
+        fs::write(link.join("SKILL.md"), "---\nname: demo\n---\n# Edited in place\n").unwrap();
+
+        let done = import_project_skill_to_center_internal(&fx.store, fx.project_id.clone(), "demo".into(), "claude_code".into(), false).unwrap();
+        assert_eq!(done.action, ProjectImportAction::Unchanged);
+        assert!(fs::read_to_string(Path::new(&demo.central_path).join("SKILL.md")).unwrap().contains("# Edited in place"));
     }
 }
