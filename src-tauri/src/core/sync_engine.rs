@@ -322,6 +322,17 @@ pub fn sync_skill(
     if is_target_current(source, target, mode, None, None) {
         return Ok(mode);
     }
+    // A Git project skill's folder can be missing for a while (a branch
+    // switch in its clone). A link already in place is kept above, so it
+    // works again when the folder returns; a new one is not made, since a
+    // dangling link deploys nothing and replacing a target for it would lose
+    // whatever was there.
+    if !source.is_dir() {
+        anyhow::bail!(
+            "skill folder {} is missing; nothing to deploy",
+            source.display()
+        );
+    }
 
     // Decide what we are allowed to destroy before touching anything. This
     // runs here, immediately before the removal, rather than only in a caller
@@ -737,6 +748,28 @@ mod tests {
     }
 
     // ── sync_skill (filesystem) ──
+
+    #[test]
+    fn sync_skill_refuses_a_missing_source_but_keeps_a_link_already_there() {
+        let tmp = tempdir().unwrap();
+        let src = tmp.path().join("clone/skill");
+        let fresh = tmp.path().join("agent/fresh");
+        let err = sync_skill(&src, &fresh, SyncMode::Symlink, ReplacePolicy::NoClobber);
+        assert!(err.unwrap_err().to_string().contains("missing"));
+        assert!(
+            fresh.symlink_metadata().is_err(),
+            "no dangling link is made"
+        );
+
+        // Deployed while the folder was there, then the branch switched.
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("SKILL.md"), "# s").unwrap();
+        let kept = tmp.path().join("agent/kept");
+        sync_skill(&src, &kept, SyncMode::Symlink, ReplacePolicy::NoClobber).unwrap();
+        fs::remove_dir_all(&src).unwrap();
+        sync_skill(&src, &kept, SyncMode::Symlink, ReplacePolicy::NoClobber).unwrap();
+        assert!(kept.symlink_metadata().unwrap().file_type().is_symlink());
+    }
 
     #[test]
     fn sync_skill_copy_creates_directory_with_files() {

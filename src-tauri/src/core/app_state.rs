@@ -89,7 +89,9 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
     let mut recorded = std::collections::HashSet::new();
     for skill in &skills {
         let path = Path::new(&skill.central_path);
-        if !path.is_dir() {
+        // A Git project skill whose folder is missing (branch switch) is a
+        // state the record keeps on purpose, not a sign of a stale database.
+        if !path.is_dir() && skill.source_type != repo_library::SOURCE_TYPE_REPO {
             return false;
         }
         recorded.insert(canon(path));
@@ -103,8 +105,7 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            // Clones are covered by the repo scan, not by the database (see
-            // `central_repo_has_valid_skill_dirs`).
+            // Clones are checked below, by what the repo scan would record.
             name != ".git"
                 && name != ".skills-manager"
                 && !(e.file_type().is_dir() && repo_library::is_repo_root(e.path()))
@@ -121,7 +122,9 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
             walk.skip_current_dir();
         }
     }
-    true
+    repo_library::recordable_skill_dirs(&central_repo::skills_dir())
+        .iter()
+        .all(|dir| recorded.contains(&canon(dir)))
 }
 
 /// For CLI `repo set-path` / `reset-path`: also carry out the move now, unless
@@ -187,7 +190,7 @@ fn initialize_store_inner(
     // that arrived in a clone (git clone, pull, branch switch) are recorded
     // here. Never fatal — a scan that failed leaves the library as it was.
     match repo_library::sync_repo_skills(&store) {
-        Ok(report) if report.added + report.converted + report.updated > 0 => {
+        Ok(report) if report.changed() => {
             log::info!("startup: library repositories: {report:?}")
         }
         Ok(_) => {}
@@ -501,9 +504,44 @@ mod tests {
         let kept = clone.join("kept");
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("SKILL.md"), "---\nname: kept\n---\n").unwrap();
+        repo_library::ignore_skill_dir_unlocked(&kept).unwrap();
 
         reindex_or_rebuild_metadata(&store).unwrap();
         assert!(store.get_skill_by_id("s").unwrap().is_some());
+        central_repo::set_test_base_dir_override(None);
+    }
+
+    #[test]
+    fn lost_metadata_with_recorded_repo_skills_is_rebuilt_not_applied() {
+        let (_lock, _tmp, store, skill_dir) = library_with_empty_metadata();
+        store.insert_skill(&skill_at("s", &skill_dir)).unwrap();
+        let clone = central_repo::skills_dir().join("skills-ios");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let mine = clone.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("SKILL.md"), "---\nname: mine\n---\n").unwrap();
+        let mut record = skill_at("repo-1", &mine);
+        record.source_type = repo_library::SOURCE_TYPE_REPO.into();
+        store.insert_skill(&record).unwrap();
+        // Recorded but its folder is on another branch right now.
+        let mut away = skill_at("repo-away", &clone.join("away"));
+        away.source_type = repo_library::SOURCE_TYPE_REPO.into();
+        store.insert_skill(&away).unwrap();
+
+        // Applying empty metadata would delete both repo records (and their
+        // presets); the database covers the library, so it is rebuilt.
+        reindex_or_rebuild_metadata(&store).unwrap();
+        assert!(store.get_skill_by_id("repo-1").unwrap().is_some());
+        assert!(store.get_skill_by_id("repo-away").unwrap().is_some());
+
+        // An unrecorded clone skill means the database does not cover it.
+        std::fs::remove_dir_all(sync_metadata::metadata_dir().join("skills")).unwrap();
+        std::fs::create_dir_all(sync_metadata::metadata_dir().join("skills")).unwrap();
+        let other = clone.join("unrecorded");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("SKILL.md"), "---\nname: u\n---\n").unwrap();
+        let err = reindex_or_rebuild_metadata(&store).unwrap_err();
+        assert!(err.is::<sync_metadata::EmptySkillMetadata>());
         central_repo::set_test_base_dir_override(None);
     }
 

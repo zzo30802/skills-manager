@@ -957,6 +957,23 @@ fn source_label_for_skill(skill: &SkillRecord) -> String {
     }
 }
 
+/// The clones in the library, including ones last seen but now missing.
+#[tauri::command]
+pub async fn list_library_repos() -> Result<Vec<repo_library::LibraryRepo>, AppError> {
+    tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_repos())).await?
+}
+
+/// Drop a missing clone from the list.
+#[tauri::command]
+pub async fn forget_library_repo(rel_path: String) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || match repo_library::forget_repo(&rel_path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(AppError::not_found(format!("'{rel_path}' is not listed"))),
+        Err(err) => Err(AppError::invalid_input(err.to_string())),
+    })
+    .await?
+}
+
 /// Look for skills that appeared in, or changed inside, the clones in the
 /// library, and record them.
 /// Git project skills removed from the app, whose folders stay in their
@@ -1083,8 +1100,12 @@ pub fn delete_managed_skills_by_ids(
             let central = PathBuf::from(&skill.central_path);
             if unrecord_only {
                 // Before the record goes: if this fails, the skill is still
-                // recorded and nothing was lost.
-                repo_library::ignore_skill_dir_unlocked(&central)?;
+                // recorded and nothing was lost. A missing folder is not
+                // ignored: clearing a skill that was deleted in the clone
+                // must not hide it should it ever be checked out again.
+                if central.is_dir() {
+                    repo_library::ignore_skill_dir_unlocked(&central)?;
+                }
             } else if central.exists() {
                 std::fs::remove_dir_all(&central).ok();
             }

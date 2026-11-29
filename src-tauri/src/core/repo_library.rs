@@ -23,6 +23,12 @@ use super::sync_metadata;
 /// Source type of a skill that lives inside a clone in the library.
 pub const SOURCE_TYPE_REPO: &str = "repo";
 
+/// `skills.status` of a Git project skill whose folder is not on disk (a
+/// branch switch, rename or move in the clone). The record, its presets and
+/// tags are kept; the status returns to `ok` when the folder does.
+pub const STATUS_MISSING: &str = "missing";
+const STATUS_OK: &str = "ok";
+
 /// How deep below the skills directory the scan looks, matching the other
 /// library walks (`db_library_is_intact`, `reconcile_skills_index_unlocked`).
 const MAX_DEPTH: usize = 6;
@@ -65,11 +71,20 @@ pub struct RepoSyncReport {
     pub added: usize,
     pub converted: usize,
     pub updated: usize,
+    /// Git project skills whose folder went missing / came back. Status lives
+    /// in the database only, so these need no metadata write.
+    pub missing: usize,
+    pub restored: usize,
 }
 
 impl RepoSyncReport {
-    fn changed(&self) -> bool {
+    /// Whether a record changed in a way the sync metadata must reflect.
+    fn records_changed(&self) -> bool {
         self.added + self.converted + self.updated > 0
+    }
+
+    pub fn changed(&self) -> bool {
+        self.records_changed() || self.missing + self.restored > 0
     }
 }
 
@@ -343,10 +358,205 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         }
     }
 
-    if report.changed() {
+    // Folders that went away or came back while the app was running; the
+    // reindex at launch does the same from the metadata.
+    for mut record in store.get_all_skills()? {
+        if record.source_type != SOURCE_TYPE_REPO {
+            continue;
+        }
+        let present = Path::new(&record.central_path).is_dir();
+        let status = if present { STATUS_OK } else { STATUS_MISSING };
+        if record.status == status {
+            continue;
+        }
+        record.status = status.to_string();
+        store.upsert_skill(&record)?;
+        if present {
+            report.restored += 1;
+        } else {
+            report.missing += 1;
+        }
+    }
+
+    remember_repos(&scan.repos)?;
+
+    if report.records_changed() {
         sync_metadata::write_all_from_db_unlocked(store)?;
     }
     Ok(report)
+}
+
+/// The skill folders in clones that the scan records: found by
+/// [`scan_library`] and not on the ignore list. What the app counts as "the
+/// library's clone skills" when it checks the metadata against the disk.
+pub fn recordable_skill_dirs(library_root: &Path) -> Vec<PathBuf> {
+    let ignored = read_ignored();
+    scan_library(library_root)
+        .skills
+        .into_iter()
+        .filter(|s| {
+            !rel_string(&s.dir, library_root)
+                .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)))
+        })
+        .map(|s| s.dir)
+        .collect()
+}
+
+/// The record of a Git project skill whose folder is missing, rebuilt from its
+/// metadata during the reindex. `previous` is its database row, when there is
+/// one, so name, description and hash stay as they were last seen.
+pub fn missing_record(
+    meta: &sync_metadata::SkillMetaFile,
+    dir: &Path,
+    previous: Option<&SkillRecord>,
+    now: i64,
+) -> SkillRecord {
+    let fallback_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unknown-skill".to_string());
+    SkillRecord {
+        id: meta.skill_id.clone(),
+        name: previous.map(|p| p.name.clone()).unwrap_or(fallback_name),
+        description: previous.and_then(|p| p.description.clone()),
+        source_type: SOURCE_TYPE_REPO.to_string(),
+        source_ref: meta.source.ref_.clone(),
+        source_ref_resolved: None,
+        source_subpath: meta.source.subpath.clone(),
+        source_branch: meta.source.branch.clone(),
+        source_revision: None,
+        remote_revision: None,
+        central_path: dir.to_string_lossy().to_string(),
+        content_hash: previous.and_then(|p| p.content_hash.clone()),
+        enabled: meta.enabled,
+        created_at: previous.map(|p| p.created_at).unwrap_or(now),
+        updated_at: previous.map(|p| p.updated_at).unwrap_or(now),
+        status: STATUS_MISSING.to_string(),
+        update_status: "local_only".to_string(),
+        last_checked_at: previous.and_then(|p| p.last_checked_at),
+        last_check_error: None,
+    }
+}
+
+// ── Known clones ──
+//
+// The scan only sees clones that are on disk. To show one that disappeared
+// (moved, renamed, deleted) as missing rather than silently dropping it, the
+// clones seen so far are remembered in the sync metadata directory.
+
+const KNOWN_REPOS_FILE: &str = "repos.json";
+const KNOWN_REPOS_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct KnownRepo {
+    rel_path: String,
+    origin_url: Option<String>,
+    branch: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct KnownReposFile {
+    schema_version: u32,
+    repos: Vec<KnownRepo>,
+}
+
+fn known_repos_path() -> PathBuf {
+    sync_metadata::metadata_dir().join(KNOWN_REPOS_FILE)
+}
+
+fn read_known_repos() -> KnownReposFile {
+    let path = known_repos_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return KnownReposFile::default();
+    };
+    // Unreadable costs only the "missing" entries until the next scan.
+    serde_json::from_str(&raw).unwrap_or_else(|err| {
+        log::warn!("repo scan: ignoring corrupt {}: {err}", path.display());
+        KnownReposFile::default()
+    })
+}
+
+fn write_known_repos(file: &KnownReposFile) -> Result<()> {
+    std::fs::create_dir_all(sync_metadata::metadata_dir())?;
+    sync_metadata::atomic_write_json(&known_repos_path(), file)
+}
+
+/// Add or refresh the clones the scan found; keep the ones it did not, which
+/// [`list_repos`] reports as missing. Writes only on a change.
+fn remember_repos(found: &[RepoInfo]) -> Result<()> {
+    let current = read_known_repos();
+    let mut repos = current.repos.clone();
+    for info in found {
+        let entry = KnownRepo {
+            rel_path: info.rel_path.clone(),
+            origin_url: info.origin_url.clone(),
+            branch: info.branch.clone(),
+        };
+        let key = sync_metadata::path_key(&info.rel_path);
+        match repos
+            .iter_mut()
+            .find(|r| sync_metadata::path_key(&r.rel_path) == key)
+        {
+            Some(known) => *known = entry,
+            None => repos.push(entry),
+        }
+    }
+    repos.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    let next = KnownReposFile {
+        schema_version: KNOWN_REPOS_SCHEMA_VERSION,
+        repos,
+    };
+    if next == current {
+        return Ok(());
+    }
+    write_known_repos(&next)
+}
+
+/// A clone in the library, as last seen.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LibraryRepo {
+    /// Relative to the skills directory.
+    pub rel_path: String,
+    pub origin_url: Option<String>,
+    pub branch: Option<String>,
+    /// Not on disk (any more): moved, renamed or deleted.
+    pub missing: bool,
+}
+
+/// Every clone seen in the library, on disk or not. Read-only: call after a
+/// scan for current branch and remote.
+pub fn list_repos() -> Vec<LibraryRepo> {
+    let root = central_repo::skills_dir();
+    read_known_repos()
+        .repos
+        .into_iter()
+        .map(|r| LibraryRepo {
+            missing: !is_repo_root(&root.join(&r.rel_path)),
+            rel_path: r.rel_path,
+            origin_url: r.origin_url,
+            branch: r.branch,
+        })
+        .collect()
+}
+
+/// Drop a clone that is gone for good from the list. Refused while it is
+/// still on disk: the next scan would add it straight back.
+pub fn forget_repo(rel_path: &str) -> Result<bool> {
+    let _lock = RepoLock::acquire_foreground("forget library repository")?;
+    if is_repo_root(&central_repo::skills_dir().join(rel_path)) {
+        anyhow::bail!("'{rel_path}' is still in the library; remove the folder first");
+    }
+    let mut file = read_known_repos();
+    let key = sync_metadata::path_key(rel_path);
+    let before = file.repos.len();
+    file.repos
+        .retain(|r| sync_metadata::path_key(&r.rel_path) != key);
+    if file.repos.len() == before {
+        return Ok(false);
+    }
+    file.schema_version = KNOWN_REPOS_SCHEMA_VERSION;
+    write_known_repos(&file)?;
+    Ok(true)
 }
 
 // ── Ignored skills ──
@@ -781,5 +991,149 @@ mod tests {
         assert_eq!(report.added + report.converted + report.updated, 0);
         assert!(lib.skill_at(&plain).is_none());
         assert_eq!(lib.skill_at(&git_skill).unwrap().source_type, "git");
+    }
+
+    fn preset_with(lib: &Library, skill_id: &str) {
+        lib.store
+            .insert_scenario(&crate::core::skill_store::ScenarioRecord {
+                id: "p1".to_string(),
+                name: "iOS".to_string(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        lib.store.add_skill_to_scenario("p1", skill_id).unwrap();
+    }
+
+    /// A recorded, tagged repo skill in a preset, with metadata written.
+    fn recorded_repo_skill(lib: &Library) -> (PathBuf, PathBuf, String) {
+        let ios = clone_at("skills-ios", None);
+        let skill = ios.join("swiftui-review");
+        write_skill(&skill, "swiftui-review");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let id = lib.skill_at(&skill).unwrap().id;
+        lib.store
+            .set_tags_for_skill(&id, &["ios".to_string()])
+            .unwrap();
+        preset_with(lib, &id);
+        sync_metadata::write_all_from_db_unlocked(&lib.store).unwrap();
+        (ios, skill, id)
+    }
+
+    #[test]
+    fn a_missing_repo_skill_keeps_its_record_presets_and_tags_across_launches() {
+        let mut lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+
+        // As if a branch without the skill were checked out.
+        let aside = ios.join(".aside");
+        fs::rename(&skill, &aside).unwrap();
+        lib.relaunch();
+        let record = lib.store.get_skill_by_id(&id).unwrap().unwrap();
+        assert_eq!(record.status, STATUS_MISSING);
+        assert_eq!(record.name, "swiftui-review");
+        assert_eq!(
+            lib.store.get_tags_map().unwrap().remove(&id),
+            Some(vec!["ios".to_string()])
+        );
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id.clone()]
+        );
+        // A second launch while still missing changes nothing.
+        lib.relaunch();
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id.clone()]
+        );
+
+        // Back on the branch that has it.
+        fs::rename(&aside, &skill).unwrap();
+        lib.relaunch();
+        let record = lib.store.get_skill_by_id(&id).unwrap().unwrap();
+        assert_eq!(record.status, STATUS_OK);
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id]
+        );
+    }
+
+    #[test]
+    fn a_rescan_marks_missing_and_restored_while_the_app_runs() {
+        let lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        let aside = ios.join(".aside");
+
+        fs::rename(&skill, &aside).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.missing, 1);
+        assert_eq!(
+            lib.store.get_skill_by_id(&id).unwrap().unwrap().status,
+            STATUS_MISSING
+        );
+
+        fs::rename(&aside, &skill).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.restored, 1);
+        assert_eq!(report.added, 0, "the same record comes back, not a new one");
+        assert_eq!(
+            lib.store.get_skill_by_id(&id).unwrap().unwrap().status,
+            STATUS_OK
+        );
+    }
+
+    #[test]
+    fn clearing_a_missing_repo_skill_does_not_ignore_its_path() {
+        let lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        fs::rename(&skill, ios.join(".aside")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        let result = crate::commands::skills::delete_managed_skills_by_ids(
+            &lib.store,
+            std::slice::from_ref(&id),
+        )
+        .unwrap();
+        assert_eq!(result.deleted, 1);
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+        assert!(list_ignored().is_empty());
+    }
+
+    #[test]
+    fn known_repos_report_a_clone_that_disappeared_until_forgotten() {
+        let lib = Library::new();
+        let ios = clone_at("skills-ios", Some("https://github.com/me/skills-ios.git"));
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(
+            list_repos(),
+            vec![LibraryRepo {
+                rel_path: "skills-ios".to_string(),
+                origin_url: Some("https://github.com/me/skills-ios.git".to_string()),
+                branch: Some("main".to_string()),
+                missing: false,
+            }]
+        );
+        assert!(forget_repo("skills-ios").is_err(), "still on disk");
+
+        fs::rename(&ios, central_repo::skills_dir().join("ios-renamed")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let repos = list_repos();
+        assert_eq!(repos.len(), 2);
+        assert!(
+            repos
+                .iter()
+                .any(|r| r.rel_path == "skills-ios" && r.missing)
+        );
+        assert!(
+            repos
+                .iter()
+                .any(|r| r.rel_path == "ios-renamed" && !r.missing)
+        );
+
+        assert!(forget_repo("skills-ios").unwrap());
+        assert_eq!(list_repos().len(), 1);
     }
 }

@@ -219,7 +219,18 @@ pub(crate) fn reindex_from_metadata_unlocked(store: &SkillStore) -> Result<()> {
     for meta in skills {
         let skill_dir = skills_root.join(&meta.path);
         if !skill_dir.is_dir() {
-            store.delete_skill(&meta.skill_id)?;
+            if meta.source.source_type == repo_library::SOURCE_TYPE_REPO {
+                // A branch switch, rename or move in the user's clone: keep
+                // the record (presets, tags, deployments) and mark it, so it
+                // comes back as it was when the folder does.
+                let previous = existing_by_id.get(&meta.skill_id);
+                store.upsert_skill(&repo_library::missing_record(
+                    &meta, &skill_dir, previous, now,
+                ))?;
+                store.set_tags_for_skill(&meta.skill_id, &meta.tags)?;
+            } else {
+                store.delete_skill(&meta.skill_id)?;
+            }
             continue;
         }
 
@@ -545,9 +556,8 @@ fn central_repo_has_valid_skill_dirs() -> Result<bool> {
         .into_iter()
         .filter_entry(|entry| {
             let name = entry.file_name().to_string_lossy();
-            // A clone's skills are recorded by the repo scan, and one the
-            // user removed stays on disk: they say nothing about whether the
-            // metadata lost the library.
+            // Clones are judged below, by what the repo scan would record:
+            // a skill the user removed stays in its clone on purpose.
             name != ".git"
                 && name != ".skills-manager"
                 && !(entry.file_type().is_dir() && repo_library::is_repo_root(entry.path()))
@@ -559,7 +569,7 @@ fn central_repo_has_valid_skill_dirs() -> Result<bool> {
         }
     }
 
-    Ok(false)
+    Ok(!repo_library::recordable_skill_dirs(&skills_dir).is_empty())
 }
 
 fn read_scenario_files() -> Result<Vec<ScenarioMetaFile>> {
