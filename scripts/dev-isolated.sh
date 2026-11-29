@@ -54,7 +54,7 @@ case "$cmd" in
     exec cargo test "$@"
     ;;
   cli)
-    exec node scripts/run-rust-cli.mjs "$@"
+    exec node scripts/run-rust-cli.mjs cli "$@"
     ;;
   path)
     echo "$DEV_HOME"
