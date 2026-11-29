@@ -8,6 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use super::central_repo;
+use super::repo_library;
 use super::repo_lock::RepoLock;
 use super::skill_metadata;
 use super::skill_store::{ScenarioRecord, SkillRecord, SkillStore};
@@ -544,7 +545,12 @@ fn central_repo_has_valid_skill_dirs() -> Result<bool> {
         .into_iter()
         .filter_entry(|entry| {
             let name = entry.file_name().to_string_lossy();
-            name != ".git" && name != ".skills-manager"
+            // A clone's skills are recorded by the repo scan, and one the
+            // user removed stays on disk: they say nothing about whether the
+            // metadata lost the library.
+            name != ".git"
+                && name != ".skills-manager"
+                && !(entry.file_type().is_dir() && repo_library::is_repo_root(entry.path()))
         })
     {
         let entry = entry?;
@@ -675,7 +681,7 @@ pub(crate) fn canonical_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub(crate) fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

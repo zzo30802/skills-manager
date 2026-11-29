@@ -6,8 +6,7 @@ use anyhow::{Context, Result};
 
 use super::{
     central_repo, repo_library, scenario_service, skill_metadata, skill_store::SkillStore,
-    sync_engine,
-    sync_metadata, tool_adapters, tool_service,
+    sync_engine, sync_metadata, tool_adapters, tool_service,
 };
 
 /// Per-stage timings collected during `initialize_store`. The struct is
@@ -104,7 +103,11 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            name != ".git" && name != ".skills-manager"
+            // Clones are covered by the repo scan, not by the database (see
+            // `central_repo_has_valid_skill_dirs`).
+            name != ".git"
+                && name != ".skills-manager"
+                && !(e.file_type().is_dir() && repo_library::is_repo_root(e.path()))
         });
     while let Some(entry) = walk.next() {
         let Ok(entry) = entry else {
@@ -484,6 +487,23 @@ mod tests {
             .insert_skill(&skill_at("gone", &tmp.path().join("missing")))
             .unwrap();
         assert!(reindex_or_rebuild_metadata(&store).is_err());
+        central_repo::set_test_base_dir_override(None);
+    }
+
+    #[test]
+    fn a_skill_left_in_a_clone_does_not_block_the_rebuild_from_the_database() {
+        let (_lock, _tmp, store, skill_dir) = library_with_empty_metadata();
+        store.insert_skill(&skill_at("s", &skill_dir)).unwrap();
+        // Removed from the app, still in the user's clone: the repo scan owns
+        // it, so it is not a skill the database lost.
+        let clone = central_repo::skills_dir().join("skills-ios");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let kept = clone.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("SKILL.md"), "---\nname: kept\n---\n").unwrap();
+
+        reindex_or_rebuild_metadata(&store).unwrap();
+        assert!(store.get_skill_by_id("s").unwrap().is_some());
         central_repo::set_test_base_dir_override(None);
     }
 

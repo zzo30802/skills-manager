@@ -83,7 +83,7 @@ fn is_hidden(name: &std::ffi::OsStr) -> bool {
 
 /// `.git` is a directory in a normal clone and a file in a worktree or a
 /// submodule; both mark a repository root.
-fn is_repo_root(dir: &Path) -> bool {
+pub fn is_repo_root(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
@@ -273,10 +273,16 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         ..Default::default()
     };
     let now = chrono::Utc::now().timestamp_millis();
+    let ignored = read_ignored();
 
     for found in &scan.skills {
         let repo = &scan.repos[found.repo];
         let central_path = found.dir.to_string_lossy().to_string();
+        if rel_string(&found.dir, &library_root)
+            .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)))
+        {
+            continue;
+        }
         match store.get_skill_by_central_path(&central_path)? {
             Some(mut record) => {
                 let was = record.source_type.clone();
@@ -341,6 +347,114 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         sync_metadata::write_all_from_db_unlocked(store)?;
     }
     Ok(report)
+}
+
+// ── Ignored skills ──
+//
+// Deleting a Git project skill only drops the app's record: the folder stays
+// in the clone, so the next scan would record it again. Deleted skills are
+// therefore listed here, by path relative to the skills directory, until the
+// user un-ignores them. Kept in the sync metadata directory with the other
+// library records.
+
+const IGNORED_FILE: &str = "repo-ignored.json";
+const IGNORED_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct IgnoredFile {
+    schema_version: u32,
+    /// Relative paths, `/`-separated, as the user's clone spells them.
+    paths: Vec<String>,
+}
+
+fn ignored_file_path() -> PathBuf {
+    sync_metadata::metadata_dir().join(IGNORED_FILE)
+}
+
+fn read_ignored_file() -> IgnoredFile {
+    let path = ignored_file_path();
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return IgnoredFile::default(),
+        Err(err) => {
+            log::warn!("repo scan: cannot read {}: {err}", path.display());
+            return IgnoredFile::default();
+        }
+    };
+    // Unreadable means deleted skills come back on the next scan: visible and
+    // undoable, never data loss, so it does not stop the scan.
+    serde_json::from_str(&raw).unwrap_or_else(|err| {
+        log::warn!("repo scan: ignoring corrupt {}: {err}", path.display());
+        IgnoredFile::default()
+    })
+}
+
+/// Path keys (case- and Unicode-folded, as the metadata compares paths) of
+/// the ignored skills.
+fn read_ignored() -> std::collections::HashSet<String> {
+    read_ignored_file()
+        .paths
+        .iter()
+        .map(|p| sync_metadata::path_key(p))
+        .collect()
+}
+
+fn write_ignored_file(file: &IgnoredFile) -> Result<()> {
+    std::fs::create_dir_all(sync_metadata::metadata_dir())?;
+    sync_metadata::atomic_write_json(&ignored_file_path(), file)
+}
+
+/// Keep the scan from recording the skill at `dir` again. The caller holds
+/// the repo lock.
+pub fn ignore_skill_dir_unlocked(dir: &Path) -> Result<()> {
+    let rel = rel_string(dir, &central_repo::skills_dir())
+        .ok_or_else(|| anyhow::anyhow!("{} is not inside the library", dir.display()))?;
+    let mut file = read_ignored_file();
+    let key = sync_metadata::path_key(&rel);
+    if file.paths.iter().any(|p| sync_metadata::path_key(p) == key) {
+        return Ok(());
+    }
+    file.schema_version = IGNORED_SCHEMA_VERSION;
+    file.paths.push(rel);
+    file.paths.sort();
+    write_ignored_file(&file)
+}
+
+/// A skill the user removed from the app, whose folder stays in its clone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct IgnoredRepoSkill {
+    /// Relative to the skills directory.
+    pub path: String,
+    /// Whether the folder is still there.
+    pub exists: bool,
+}
+
+pub fn list_ignored() -> Vec<IgnoredRepoSkill> {
+    let root = central_repo::skills_dir();
+    read_ignored_file()
+        .paths
+        .into_iter()
+        .map(|path| IgnoredRepoSkill {
+            exists: skill_metadata::is_valid_skill_dir(&root.join(&path)),
+            path,
+        })
+        .collect()
+}
+
+/// Take `path` off the ignore list and scan, so the skill is recorded again
+/// at once. `false` if it was not listed.
+pub fn unignore_and_rescan(store: &SkillStore, path: &str) -> Result<(bool, RepoSyncReport)> {
+    let _lock = RepoLock::acquire_foreground("un-ignore library skill")?;
+    let mut file = read_ignored_file();
+    let key = sync_metadata::path_key(path);
+    let before = file.paths.len();
+    file.paths.retain(|p| sync_metadata::path_key(p) != key);
+    let removed = file.paths.len() != before;
+    if removed {
+        file.schema_version = IGNORED_SCHEMA_VERSION;
+        write_ignored_file(&file)?;
+    }
+    Ok((removed, sync_repo_skills_unlocked(store)?))
 }
 
 /// [`sync_repo_skills_unlocked`] under the repo lock, for startup, the CLI

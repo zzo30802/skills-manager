@@ -959,6 +959,31 @@ fn source_label_for_skill(skill: &SkillRecord) -> String {
 
 /// Look for skills that appeared in, or changed inside, the clones in the
 /// library, and record them.
+/// Git project skills removed from the app, whose folders stay in their
+/// clones.
+#[tauri::command]
+pub async fn list_ignored_repo_skills() -> Result<Vec<repo_library::IgnoredRepoSkill>, AppError> {
+    tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_ignored())).await?
+}
+
+/// Record a removed Git project skill again.
+#[tauri::command]
+pub async fn unignore_repo_skill(
+    path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<repo_library::RepoSyncReport, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (removed, report) =
+            repo_library::unignore_and_rescan(&store, &path).map_err(AppError::db)?;
+        if !removed {
+            return Err(AppError::not_found(format!("'{path}' is not ignored")));
+        }
+        Ok(report)
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn rescan_library_repos(
     store: State<'_, Arc<SkillStore>>,
@@ -1024,10 +1049,19 @@ pub fn delete_managed_skills_by_ids(
                 continue;
             };
 
+            // A Git project skill's folder is the user's, in their clone: drop
+            // its deployments and the record, keep every file, and keep the
+            // next scan from recording it again.
+            let unrecord_only = skill.source_type == repo_library::SOURCE_TYPE_REPO;
+
             // Checked before anything is removed, deployments included.
-            if let Err(error) = library_dir(&skill.central_path)
-                .and_then(|dir| repo_library::ensure_path_not_in_repo(&dir, "delete"))
-            {
+            if let Err(error) = library_dir(&skill.central_path).and_then(|dir| {
+                if unrecord_only {
+                    Ok(())
+                } else {
+                    repo_library::ensure_path_not_in_repo(&dir, "delete")
+                }
+            }) {
                 store.log_audit(
                     AuditDraft::new("remove")
                         .skill(skill_id.clone(), skill.name.clone())
@@ -1047,16 +1081,22 @@ pub fn delete_managed_skills_by_ids(
             }
 
             let central = PathBuf::from(&skill.central_path);
-            if central.exists() {
+            if unrecord_only {
+                // Before the record goes: if this fails, the skill is still
+                // recorded and nothing was lost.
+                repo_library::ignore_skill_dir_unlocked(&central)?;
+            } else if central.exists() {
                 std::fs::remove_dir_all(&central).ok();
             }
 
             store.delete_skill(skill_id)?;
-            store.log_audit(
-                AuditDraft::new("remove")
-                    .skill(skill_id.clone(), skill.name.clone())
-                    .ok(),
-            );
+            let draft = AuditDraft::new("remove").skill(skill_id.clone(), skill.name.clone());
+            let draft = if unrecord_only {
+                draft.detail("record only; files kept in the git repository")
+            } else {
+                draft
+            };
+            store.log_audit(draft.ok());
             deleted += 1;
         }
 
@@ -5632,5 +5672,73 @@ mod tests {
         assert!(installer::install_skill_dir_to_destination(&source, "x", &clone).is_err());
 
         assert_untouched(&clone, &dir);
+    }
+
+    #[test]
+    fn deleting_a_repo_skill_drops_record_and_deployment_but_keeps_every_file() {
+        let repo = test_repo();
+        let (clone, dir, record) = skill_in_clone(&repo, repo_library::SOURCE_TYPE_REPO);
+        sync_metadata::write_all_from_db_unlocked(&repo.store).unwrap();
+        let link = repo
+            ._tmp
+            .path()
+            .join("project/.claude/skills/swiftui-review");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        repo.store
+            .insert_target(&SkillTargetRecord {
+                id: "t1".to_string(),
+                skill_id: record.id.clone(),
+                tool: "claude_code".to_string(),
+                target_path: link.to_string_lossy().to_string(),
+                mode: "symlink".to_string(),
+                status: "ok".to_string(),
+                synced_at: Some(1),
+                last_error: None,
+                source_hash: None,
+            })
+            .unwrap();
+
+        let result =
+            delete_managed_skills_by_ids(&repo.store, std::slice::from_ref(&record.id)).unwrap();
+        assert_eq!(result.deleted, 1);
+        assert!(result.failed.is_empty());
+
+        assert_untouched(&clone, &dir);
+        assert!(
+            link.symlink_metadata().is_err(),
+            "the deployment link is gone"
+        );
+        assert!(repo.store.get_skill_by_id(&record.id).unwrap().is_none());
+        assert_eq!(
+            repo_library::list_ignored(),
+            vec![repo_library::IgnoredRepoSkill {
+                path: "skills-ios/swiftui-review".to_string(),
+                exists: true,
+            }]
+        );
+
+        // Neither a rescan nor the next launch records it again.
+        repo_library::sync_repo_skills_unlocked(&repo.store).unwrap();
+        sync_metadata::reindex_from_metadata_unlocked(&repo.store).unwrap();
+        repo_library::sync_repo_skills_unlocked(&repo.store).unwrap();
+        assert!(repo
+            .store
+            .get_skill_by_central_path(&dir.to_string_lossy())
+            .unwrap()
+            .is_none());
+
+        // Un-ignoring brings it back at once.
+        let (removed, report) =
+            repo_library::unignore_and_rescan(&repo.store, "skills-ios/swiftui-review").unwrap();
+        assert!(removed);
+        assert_eq!(report.added, 1);
+        assert!(repo_library::list_ignored().is_empty());
+        let back = repo
+            .store
+            .get_skill_by_central_path(&dir.to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.source_type, repo_library::SOURCE_TYPE_REPO);
     }
 }
