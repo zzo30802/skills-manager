@@ -5,7 +5,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 
 use super::{
-    central_repo, scenario_service, skill_metadata, skill_store::SkillStore, sync_engine,
+    central_repo, repo_library, scenario_service, skill_metadata, skill_store::SkillStore,
+    sync_engine,
     sync_metadata, tool_adapters, tool_service,
 };
 
@@ -177,6 +178,19 @@ fn initialize_store_inner(
         let step = Instant::now();
         reindex_or_rebuild_metadata(&store)?;
         timings.reindex_from_metadata_ms = Some(step.elapsed().as_millis());
+    }
+
+    // After the reindex, which only knows what the metadata lists: skills
+    // that arrived in a clone (git clone, pull, branch switch) are recorded
+    // here. Never fatal — a scan that failed leaves the library as it was.
+    match repo_library::sync_repo_skills(&store) {
+        Ok(report) if report.added + report.converted + report.updated > 0 => {
+            log::info!("startup: library repositories: {report:?}")
+        }
+        Ok(_) => {}
+        Err(err) => central_repo::record_startup_error(format!(
+            "library repositories: scan failed ({err:#})"
+        )),
     }
 
     let step = Instant::now();

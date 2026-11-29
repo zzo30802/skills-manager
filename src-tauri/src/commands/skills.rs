@@ -954,6 +954,19 @@ fn source_label_for_skill(skill: &SkillRecord) -> String {
     }
 }
 
+/// Look for skills that appeared in, or changed inside, the clones in the
+/// library, and record them.
+#[tauri::command]
+pub async fn rescan_library_repos(
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::repo_library::RepoSyncReport, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::repo_library::sync_repo_skills(&store).map_err(AppError::db)
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn delete_managed_skill(
     skill_id: String,
