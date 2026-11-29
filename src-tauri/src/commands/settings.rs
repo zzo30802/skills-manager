@@ -170,18 +170,29 @@ pub async fn open_central_repo_folder() -> Result<(), AppError> {
     .await?
 }
 
+/// GitHub "latest release" API this build checks for a newer app version.
+/// `None` disables the check: this fork must never offer upstream's builds,
+/// whose installer would replace it. The updater plugin's `endpoints` in
+/// `tauri.conf.json` are empty for the same reason.
+const APP_RELEASES_API: Option<&str> = None;
+
 #[tauri::command]
 pub async fn check_app_update(
     app: tauri::AppHandle,
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<AppUpdateInfo, AppError> {
+    // An error, not `has_update: false`: "you are up to date" would be a
+    // check that never ran reported as a result.
+    let Some(releases_api) = APP_RELEASES_API else {
+        return Err(AppError::internal("App update checks are disabled in this build"));
+    };
     let current_version = app.config().version.clone().unwrap_or_default();
     let proxy_url = store.proxy_url();
     tauri::async_runtime::spawn_blocking(move || {
         let client = skillssh_api::build_http_client(proxy_url.as_deref(), 15);
 
         let resp: serde_json::Value = client
-            .get("https://api.github.com/repos/xingkongliang/skills-manager/releases/latest")
+            .get(releases_api)
             .send()
             .map_err(|e| AppError::network(format!("Network error: {e}")))?
             .json()
@@ -191,10 +202,7 @@ pub async fn check_app_update(
             .as_str()
             .ok_or_else(|| AppError::network("No tag_name in response"))?;
         let latest_version = tag.strip_prefix('v').unwrap_or(tag).to_string();
-        let release_url = resp["html_url"]
-            .as_str()
-            .unwrap_or("https://github.com/xingkongliang/skills-manager/releases")
-            .to_string();
+        let release_url = resp["html_url"].as_str().unwrap_or_default().to_string();
 
         let has_update = version_gt(&latest_version, &current_version);
 
@@ -629,6 +637,31 @@ pub async fn export_logs_zip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Upstream's release channel would install upstream's build over this
+    /// fork. Fails if either update path is pointed back at it.
+    #[test]
+    fn app_updates_never_reach_upstream_releases() {
+        const UPSTREAM: &str = "xingkongliang/skills-manager";
+        assert!(
+            APP_RELEASES_API.map_or(true, |url| !url.contains(UPSTREAM)),
+            "check_app_update points at upstream releases"
+        );
+
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let endpoints = conf["plugins"]["updater"]["endpoints"]
+            .as_array()
+            .expect("plugins.updater.endpoints must be an array");
+        for endpoint in endpoints {
+            assert!(
+                !endpoint.as_str().unwrap_or_default().contains(UPSTREAM),
+                "updater endpoint points at upstream: {endpoint}"
+            );
+        }
+        // Updater artifacts need upstream's signing key, which this fork lacks.
+        assert_eq!(conf["bundle"]["createUpdaterArtifacts"], false);
+    }
 
     #[test]
     fn only_sync_mode_reads_the_previous_value() {
