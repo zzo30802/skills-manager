@@ -993,6 +993,71 @@ mod tests {
         assert_eq!(fs::read(dst.path().join("skills/s.md")).unwrap(), b"skill");
     }
 
+    /// A clone in the library with one commit, an uncommitted edit and an
+    /// untracked file. Returns (HEAD commit, `git status` entries).
+    fn seed_clone(clone: &Path) -> (git2::Oid, Vec<(String, u32)>) {
+        fs::create_dir_all(clone.join("review")).unwrap();
+        fs::write(clone.join("review/SKILL.md"), b"---\nname: review\n---\n").unwrap();
+        let repo = git2::Repository::init(clone).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("review/SKILL.md")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("test", "test@example.invalid").unwrap();
+        let head = repo
+            .commit(Some("HEAD"), &sig, &sig, "seed", &tree, &[])
+            .unwrap();
+        fs::write(clone.join("review/SKILL.md"), b"edited, not committed\n").unwrap();
+        fs::write(clone.join("review/new.md"), b"untracked\n").unwrap();
+        (head, clone_status(clone))
+    }
+
+    fn clone_status(clone: &Path) -> Vec<(String, u32)> {
+        let repo = git2::Repository::open(clone).unwrap();
+        let mut opts = git2::StatusOptions::new();
+        opts.include_untracked(true);
+        let mut out: Vec<_> = repo
+            .statuses(Some(&mut opts))
+            .unwrap()
+            .iter()
+            .map(|e| (e.path().unwrap().to_string(), e.status().bits()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Spec 5.5 #8: moving the library keeps each clone a working repository
+    /// with the same history and the same uncommitted work, whether the move
+    /// is a rename or a copy across volumes.
+    #[test]
+    fn moving_the_library_keeps_git_clones_intact() {
+        // Same volume: a rename.
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let (head, status) = seed_clone(&src.path().join("skills/skills-ios"));
+        let mut config = config_migrating(src.path(), dst.path());
+        assert!(matches!(
+            migrate_repo_if_needed(&mut config, dst.path()),
+            MigrationOutcome::Proceed
+        ));
+        let moved = dst.path().join("skills/skills-ios");
+        let repo = git2::Repository::open(&moved).unwrap();
+        assert_eq!(repo.head().unwrap().target(), Some(head));
+        assert_eq!(clone_status(&moved), status);
+
+        // Another volume: copied, then the old copy set aside.
+        let tmp = tempfile::tempdir().unwrap();
+        let from = tmp.path().join("lib");
+        let (head, status) = seed_clone(&from.join("skills/skills-ios"));
+        let to = tmp.path().join("new");
+        move_by_copy(&from, &to).unwrap();
+        let copied = to.join("skills/skills-ios");
+        let repo = git2::Repository::open(&copied).unwrap();
+        assert_eq!(repo.head().unwrap().target(), Some(head));
+        assert!(repo.find_commit(head).is_ok(), "objects came along");
+        assert_eq!(clone_status(&copied), status);
+    }
+
     #[test]
     fn live_base_is_the_move_source_until_the_move_happens() {
         // Saving a new path must not switch the running session: everything
