@@ -1318,6 +1318,43 @@ pub(crate) fn detach_source_refs_from_adoption_target(
     Ok(())
 }
 
+/// Another library skill is recorded at `target`: two skills whose folders
+/// share a name (`skills-ios/review`, `skills-android/review`) map to one
+/// agent path. Said plainly; the replace policy would otherwise refuse it as
+/// "not managed by Skills Manager", which invites the wrong fix.
+fn claimed_by_another_skill(
+    store: &SkillStore,
+    skill_id: &str,
+    target: &Path,
+) -> Result<Option<AppError>, AppError> {
+    let all_targets = store.get_all_targets().map_err(AppError::db)?;
+    let Some(other) = all_targets
+        .iter()
+        .find(|row| row.skill_id != skill_id && Path::new(&row.target_path) == target)
+    else {
+        return Ok(None);
+    };
+    let (name, path) = match store
+        .get_skill_by_id(&other.skill_id)
+        .map_err(AppError::db)?
+    {
+        Some(skill) => (skill.name, skill.central_path),
+        None => (other.skill_id.clone(), String::new()),
+    };
+    Ok(Some(AppError::target_conflict(
+        format!(
+            "Refusing to deploy: {} already holds the library skill \"{name}\" ({path}). \
+             Two skills whose folders share a name cannot be deployed to one agent folder; \
+             undeploy the other one first.",
+            target.display()
+        ),
+        vec![TargetConflictDetail {
+            path: target.to_string_lossy().to_string(),
+            reason: format!("already holds \"{name}\""),
+        }],
+    )))
+}
+
 pub fn sync_single_skill_to_tool(
     store: &SkillStore,
     skill_id: &str,
@@ -1365,6 +1402,11 @@ pub fn sync_single_skill_to_tool(
             &existing_targets,
         ),
     };
+    if matches!(intent, DeployIntent::Managed) {
+        if let Some(refusal) = claimed_by_another_skill(store, skill_id, &target)? {
+            return Err(refusal);
+        }
+    }
     let configured_mode = store.get_setting("sync_mode").map_err(AppError::db)?;
     let mode = sync_engine::sync_mode_for_tool(tool, configured_mode.as_deref());
     // Another agent sharing this skills directory may hold the only row for

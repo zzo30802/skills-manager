@@ -1304,10 +1304,17 @@ pub fn export_skill_to_project_internal(
         .iter()
         .find(|target| target.state != ProjectDeployState::Create)
     {
-        return Err(AppError::invalid_input(format!(
-            "Skill \"{}\" already exists in this workspace for agent {}",
-            skill.name, occupied.agent
-        )));
+        return Err(AppError::invalid_input(match &occupied.occupied_by {
+            Some(other) => format!(
+                "Cannot add \"{}\" for agent {}: {} already holds the library skill {other}. \
+                 Two skills whose folders share a name cannot be deployed to one agent folder.",
+                skill.name, occupied.agent, occupied.path
+            ),
+            None => format!(
+                "Skill \"{}\" already exists in this workspace for agent {}",
+                skill.name, occupied.agent
+            ),
+        }));
     }
     apply_project_deploy(store, &plan)
 }
@@ -1672,6 +1679,11 @@ pub struct ProjectDeployTarget {
     pub state: ProjectDeployState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_status: Option<String>,
+    /// For a `Conflict`: the other library skill already deployed at `path`
+    /// (two skills whose folders share a name, as in `skills-ios/review` and
+    /// `skills-android/review`), described for the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occupied_by: Option<String>,
     #[serde(skip)]
     source: PathBuf,
 }
@@ -1751,6 +1763,7 @@ pub fn plan_project_deploy(
                 .chain(disabled_path)
                 .find(|path| std::fs::symlink_metadata(path).is_ok());
 
+            let mut occupied_by = None;
             let (state, sync_status, path) = match occupied {
                 None => (ProjectDeployState::Create, None, enabled_path),
                 Some(path) => {
@@ -1762,7 +1775,12 @@ pub fn plan_project_deploy(
                             Some(classify_sync_status(variant, Some(matched))),
                             path,
                         ),
-                        _ => (ProjectDeployState::Conflict, None, path),
+                        (_, matched) => {
+                            occupied_by = matched.map(|other| {
+                                format!("\"{}\" ({})", other.name, other.central_path)
+                            });
+                            (ProjectDeployState::Conflict, None, path)
+                        }
                     }
                 }
             };
@@ -1774,6 +1792,7 @@ pub fn plan_project_deploy(
                 path: path.to_string_lossy().to_string(),
                 state,
                 sync_status,
+                occupied_by,
                 source: source.clone(),
             });
         }
@@ -1826,7 +1845,13 @@ pub fn project_deploy_conflicts(plan: &[ProjectDeployTarget]) -> Option<AppError
         .filter(|target| target.state == ProjectDeployState::Conflict)
         .map(|target| TargetConflictDetail {
             path: target.path.clone(),
-            reason: "exists and is not this library skill".to_string(),
+            reason: match &target.occupied_by {
+                Some(other) => format!(
+                    "already holds the library skill {other}; two skills whose folders share \
+                     a name cannot be deployed to one agent folder"
+                ),
+                None => "exists and is not this library skill".to_string(),
+            },
         })
         .collect();
     if conflicts.is_empty() {
@@ -3045,7 +3070,9 @@ mod project_plan_tests {
 
         // The GUI path refuses as well, and the directory is untouched.
         let gui = export_skill_to_project_internal(&fx.store, demo.id.clone(), fx.project_id.clone(), Some(vec!["claude_code".into()]));
-        assert!(gui.unwrap_err().to_string().contains("already exists"));
+        // Named for what is there: `other`'s content, not `demo` itself.
+        let message = gui.unwrap_err().to_string();
+        assert!(message.contains("already holds the library skill \"other\""), "{message}");
         assert_eq!(fs::read_to_string(squatter.join("SKILL.md")).unwrap(), before);
     }
 
@@ -3588,5 +3615,63 @@ mod project_plan_tests {
         let done = import_project_skill_to_center_internal(&fx.store, fx.project_id.clone(), "demo".into(), "claude_code".into(), false).unwrap();
         assert_eq!(done.action, ProjectImportAction::Unchanged);
         assert!(fs::read_to_string(Path::new(&demo.central_path).join("SKILL.md")).unwrap().contains("# Edited in place"));
+    }
+
+
+    /// Two clones holding a skill folder of the same name.
+    fn same_named_repo_skills(fx: &Fixture) -> (SkillRecord, SkillRecord) {
+        let mut out = Vec::new();
+        for (id, clone) in [("s-ios", "skills-ios"), ("s-android", "skills-android")] {
+            fs::create_dir_all(central_repo::skills_dir().join(clone).join(".git")).unwrap();
+            let mut record = library_skill(fx, id, &format!("{clone}/review"), &format!("# {clone}"));
+            record.name = "review".to_string();
+            record.source_type = crate::core::repo_library::SOURCE_TYPE_REPO.to_string();
+            fx.store.upsert_skill(&record).unwrap();
+            out.push(record);
+        }
+        let android = out.pop().unwrap();
+        (out.pop().unwrap(), android)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_same_named_skill_never_replaces_one_already_deployed_to_a_project() {
+        let fx = fixture(&["claude_code"]);
+        let (ios, android) = same_named_repo_skills(&fx);
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&ios]), &["claude_code".into()]).unwrap();
+        apply_project_deploy(&fx.store, &plan).unwrap();
+        let link = fx.repo.join(".claude/skills/review");
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path));
+
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&android]), &["claude_code".into()]).unwrap();
+        assert_eq!(plan[0].state, ProjectDeployState::Conflict);
+        assert!(plan[0].occupied_by.as_deref().unwrap().contains("skills-ios/review"), "{plan:?}");
+        let refusal = project_deploy_conflicts(&plan).unwrap();
+        let reason = &refusal.details.as_ref().unwrap().conflicts[0].reason;
+        assert!(reason.contains("share a name"), "{reason}");
+        let _ = apply_project_deploy(&fx.store, &plan);
+        // The app's "add to project" says which skill is in the way.
+        let err = export_skill_to_project_internal(&fx.store, android.id.clone(), fx.project_id.clone(), None).unwrap_err();
+        assert!(err.message.contains("already holds the library skill") && err.message.contains("skills-ios/review"), "{err}");
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path), "still the first skill");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_same_named_skill_never_replaces_one_already_deployed_to_an_agent() {
+        let fx = fixture(&["claude_code"]);
+        let (ios, android) = same_named_repo_skills(&fx);
+        let managed = crate::core::scenario_service::DeployIntent::Managed;
+        crate::core::scenario_service::sync_single_skill_to_tool(&fx.store, &ios.id, "claude_code", managed).unwrap();
+        let link = fx._tmp.path().join("global/claude_code/review");
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path));
+
+        let second = crate::core::scenario_service::sync_single_skill_to_tool(
+            &fx.store, &android.id, "claude_code", crate::core::scenario_service::DeployIntent::Managed,
+        );
+        let err = second.unwrap_err();
+        assert!(err.message.contains("already holds the library skill \"review\""), "{err}");
+        assert!(err.message.contains("skills-ios/review"), "{err}");
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path), "still the first skill");
     }
 }
