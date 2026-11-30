@@ -8,12 +8,13 @@
 #   scripts/dev-isolated.sh cli  [args]    # skills-manager-cli
 #   scripts/dev-isolated.sh path           # print the fake HOME
 #
-# SM_DEV_HOME overrides the fake HOME (default /tmp/sm-dev-home).
+# SM_DEV_HOME overrides the fake HOME (default ~/sm-dev-home: outside the
+# real ~/.skills-manager and agent folders, but easy to reach from Finder).
 # macOS / Linux only.
 set -euo pipefail
 
 REAL_HOME="$HOME"
-DEV_HOME="${SM_DEV_HOME:-/tmp/sm-dev-home}"
+DEV_HOME="${SM_DEV_HOME:-$REAL_HOME/sm-dev-home}"
 
 if [ "$DEV_HOME" = "$REAL_HOME" ] || [ -z "$DEV_HOME" ]; then
   echo "dev-isolated: SM_DEV_HOME must not be your real home" >&2
