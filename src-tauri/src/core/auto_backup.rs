@@ -208,6 +208,10 @@ pub(crate) fn run_round_blocking(store: &SkillStore) -> Outcome {
     if git_backup::raw_remote_url(&skills_dir).is_none() {
         return Outcome::Skipped("no remote");
     }
+    // Every write would be refused; skip quietly instead of failing each round.
+    if !crate::core::repo_library::nested_clones(&skills_dir).is_empty() {
+        return Outcome::Skipped("library holds git clones");
+    }
     crate::commands::git_backup::sync_engine_pref(store);
 
     // Fail fast instead of queueing behind a user-initiated operation.
@@ -686,6 +690,19 @@ mod tests {
         env.store.set_setting(SETTING_ENABLED, "off").unwrap();
         std::fs::write(env.skills_dir.join("x.md"), "x").unwrap();
         assert_eq!(run_round_blocking(&env.store), Outcome::Skipped("disabled"));
+        assert!(git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
+    }
+
+    #[test]
+    fn round_skips_while_the_library_holds_a_clone() {
+        let env = test_env();
+        std::fs::create_dir_all(env.skills_dir.join("skills-ios/.git")).unwrap();
+        std::fs::create_dir_all(env.skills_dir.join("skills-ios/review")).unwrap();
+        std::fs::write(env.skills_dir.join("skills-ios/review/SKILL.md"), "mine").unwrap();
+        assert_eq!(
+            run_round_blocking(&env.store),
+            Outcome::Skipped("library holds git clones")
+        );
         assert!(git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
     }
 

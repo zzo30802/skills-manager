@@ -599,6 +599,8 @@ export interface GitBackupStatus {
   current_snapshot_tag: string | null;
   restored_from_tag: string | null;
   upstream_health: GitUpstreamHealth;
+  /** Git repositories cloned into the library; while any exist, backup writes are refused. */
+  nested_clones: string[];
 }
 
 export interface GitBackupVersion {

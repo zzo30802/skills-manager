@@ -55,6 +55,11 @@ pub struct GitBackupStatus {
     pub last_commit_time: Option<String>,
     /// Snapshot tag that points at current HEAD (if any)
     pub current_snapshot_tag: Option<String>,
+    /// Git repositories cloned into the library. While there are any, backup
+    /// operations that write are refused (`repo_library::ensure_no_nested_clones`);
+    /// with `is_repo` also true, the library root holds a backup repository
+    /// the user has to deal with.
+    pub nested_clones: Vec<String>,
     /// Snapshot tag restored most recently (when HEAD is a restore commit)
     pub restored_from_tag: Option<String>,
     /// Health of the relationship to the configured remote.
@@ -201,6 +206,7 @@ pub fn get_status(skills_dir: &Path) -> Result<GitBackupStatus> {
             current_snapshot_tag: None,
             restored_from_tag: None,
             upstream_health: "no_remote".to_string(),
+            nested_clones: super::repo_library::nested_clones(skills_dir),
         });
     }
 
@@ -259,6 +265,7 @@ pub fn get_status(skills_dir: &Path) -> Result<GitBackupStatus> {
         current_snapshot_tag,
         restored_from_tag,
         upstream_health,
+        nested_clones: super::repo_library::nested_clones(skills_dir),
     })
 }
 
@@ -281,6 +288,7 @@ fn detect_upstream_health(dir: &Path, has_remote: bool) -> String {
 }
 
 pub(crate) fn init_repo_unlocked(skills_dir: &Path, device_name: &str) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     if skills_dir.join(".git").exists() {
         anyhow::bail!("Already a git repository");
     }
@@ -336,6 +344,7 @@ pub fn set_remote(skills_dir: &Path, url: &str) -> Result<()> {
 }
 
 pub(crate) fn set_remote_unlocked(skills_dir: &Path, url: &str) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
 
     let has_remote = run_git(skills_dir, &["remote", "get-url", "origin"]).is_ok();
@@ -449,6 +458,7 @@ pub(crate) fn has_uncommitted_changes(skills_dir: &Path) -> Result<bool> {
 }
 
 pub(crate) fn commit_all_unlocked(skills_dir: &Path, message: &str) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
     ensure_gitignore(skills_dir)?;
     // Cleanup, not a precondition: a failure here means the backup carries a few
@@ -536,6 +546,7 @@ pub fn prune_hidden_refs_on_remote(skills_dir: &Path) -> Result<usize> {
 /// commit may be empty — "keep local" changes nothing in the tree yet must
 /// still record the resolution for other devices.
 pub(crate) fn commit_resolution_unlocked(skills_dir: &Path, full_message: &str) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
     ensure_gitignore(skills_dir)?;
     // Cleanup, not a precondition: a failure here means the backup carries a few
@@ -560,6 +571,7 @@ pub fn push(skills_dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn push_unlocked(skills_dir: &Path) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
 
     let branch = run_git(skills_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -696,6 +708,7 @@ pub fn pull(skills_dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn pull_unlocked(skills_dir: &Path) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
     ensure_no_interrupted_git_operation(skills_dir)?;
     let branch = current_branch(skills_dir);
@@ -732,6 +745,7 @@ pub(crate) fn fetch_branch(skills_dir: &Path, branch: &str) -> Result<()> {
 /// conflicting case aborts below), and every later object merge re-validates
 /// its own output (§7), so trusting our own stamped line merges is sound.
 pub(crate) fn merge_branch_system(skills_dir: &Path, branch: &str) -> Result<()> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     let message = protocol::app_commit_message("sync: merge remote skill changes (line merge)");
     if let Err(e) = run_git(
         skills_dir,
@@ -757,6 +771,7 @@ pub fn create_snapshot_tag(skills_dir: &Path) -> Result<String> {
 }
 
 pub(crate) fn create_snapshot_tag_unlocked(skills_dir: &Path) -> Result<String> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
 
     // Reuse an existing snapshot tag on HEAD to avoid duplicate history entries
@@ -847,6 +862,7 @@ pub fn list_snapshot_versions(
 }
 
 pub(crate) fn restore_snapshot_version_unlocked(skills_dir: &Path, tag: &str) -> Result<String> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     ensure_repo(skills_dir)?;
 
     if !tag.starts_with("sm-v-") {
@@ -960,6 +976,7 @@ pub(crate) fn reclone_from_remote_unlocked(
     url: &str,
     set_aside: &[String],
 ) -> Result<RecloneOutcome> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     let git_dir = skills_dir.join(".git");
     if !git_dir.exists() {
         let local_copies = clone_into_unlocked(skills_dir, url, set_aside)?;
@@ -1048,6 +1065,7 @@ pub(crate) fn clone_into_unlocked(
     url: &str,
     set_aside: &[String],
 ) -> Result<Option<PathBuf>> {
+    super::repo_library::ensure_no_nested_clones(skills_dir)?;
     if skills_dir.join(".git").exists() {
         anyhow::bail!("Skills directory is already a git repository");
     }
@@ -3106,7 +3124,8 @@ mod tests {
     }
 
     /// What the skill content hash leaves out is still content to lose:
-    /// a symlink, a skill's own `.gitignore`, a repository nested in a skill.
+    /// a symlink, a skill's own `.gitignore`. (A repository nested in a skill
+    /// is refused before this, see `backup_writes_are_refused_while_the_library_holds_a_clone`.)
     #[cfg(unix)]
     #[test]
     fn clone_stops_when_a_same_named_skill_differs_in_what_the_skill_hash_skips() {
@@ -3116,17 +3135,15 @@ mod tests {
             &[
                 ("linked-skill/SKILL.md", "same\n"),
                 ("ignore-skill/SKILL.md", "same\n"),
-                ("nested-repo-skill/SKILL.md", "same\n"),
                 ("plain-skill/SKILL.md", "same\n"),
             ],
         );
         let skills = tmp.path().join("skills");
-        for name in ["linked-skill", "ignore-skill", "nested-repo-skill", "plain-skill"] {
+        for name in ["linked-skill", "ignore-skill", "plain-skill"] {
             write_file(&skills.join(name).join("SKILL.md"), "same\n");
         }
         std::os::unix::fs::symlink("SKILL.md", skills.join("linked-skill/AGENTS.md")).unwrap();
         write_file(&skills.join("ignore-skill/.gitignore"), "data/\n");
-        write_file(&skills.join("nested-repo-skill/.git/HEAD"), "ref: refs/heads/main\n");
         // Clutter that regenerates is not worth stopping for, nor is an empty
         // directory (git stores none, so every such skill would differ).
         write_file(&skills.join("plain-skill/.DS_Store"), "x");
@@ -3134,7 +3151,7 @@ mod tests {
 
         let err = clone_into_unlocked(&skills, remote.to_str().unwrap(), &[]).unwrap_err();
         let msg = format!("{err:#}");
-        for name in ["linked-skill", "ignore-skill", "nested-repo-skill"] {
+        for name in ["linked-skill", "ignore-skill"] {
             assert!(msg.contains(name), "{name} not reported: {msg}");
         }
         assert!(!msg.contains("plain-skill"), "clutter reported as a difference: {msg}");
@@ -3142,7 +3159,54 @@ mod tests {
             std::fs::read_link(skills.join("linked-skill/AGENTS.md")).unwrap(),
             std::path::Path::new("SKILL.md")
         );
-        assert!(skills.join("nested-repo-skill/.git/HEAD").exists());
+    }
+
+    /// The backup versions the library as one repository; a user's clone in
+    /// it would be recorded as a bare gitlink and could be overwritten by a
+    /// restore. Every writing operation refuses, the status says why.
+    #[cfg(unix)]
+    #[test]
+    fn backup_writes_are_refused_while_the_library_holds_a_clone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (remote, _) = seeded_remote(tmp.path(), &[("remote-skill/SKILL.md", "theirs\n")]);
+        let skills = tmp.path().join("skills");
+        write_file(&skills.join("skills-ios/review/SKILL.md"), "mine\n");
+        write_file(
+            &skills.join("skills-ios/.git/HEAD"),
+            "ref: refs/heads/main\n",
+        );
+        let refused = |result: Result<()>| {
+            let msg = format!("{:#}", result.unwrap_err());
+            assert!(msg.contains("skills-ios"), "{msg}");
+        };
+
+        refused(clone_into_unlocked(&skills, remote.to_str().unwrap(), &[]).map(|_| ()));
+        refused(init_repo_unlocked(&skills, "test"));
+        assert!(
+            !skills.join(".git").exists(),
+            "no backup repository was made"
+        );
+
+        // A backup repository made before the clone arrived.
+        std::fs::rename(skills.join("skills-ios"), tmp.path().join("aside")).unwrap();
+        init_repo_unlocked(&skills, "test").unwrap();
+        std::fs::rename(tmp.path().join("aside"), skills.join("skills-ios")).unwrap();
+        refused(commit_all_unlocked(&skills, "backup"));
+        refused(set_remote_unlocked(&skills, remote.to_str().unwrap()));
+        refused(push_unlocked(&skills));
+        refused(pull_unlocked(&skills));
+        refused(create_snapshot_tag_unlocked(&skills).map(|_| ()));
+        refused(restore_snapshot_version_unlocked(&skills, "v1").map(|_| ()));
+        refused(reclone_from_remote_unlocked(&skills, remote.to_str().unwrap(), &[]).map(|_| ()));
+
+        let status = get_status(&skills).unwrap();
+        assert!(status.is_repo);
+        assert_eq!(status.nested_clones, vec!["skills-ios".to_string()]);
+        assert_eq!(
+            read_normalized(&skills.join("skills-ios/review/SKILL.md")),
+            "mine\n"
+        );
+        assert!(skills.join("skills-ios/.git/HEAD").exists());
     }
 
     #[cfg(unix)]

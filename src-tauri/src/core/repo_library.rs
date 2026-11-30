@@ -204,6 +204,33 @@ pub fn import_into_repo_refusal(name: &str, central_path: &Path) -> AppError {
     ))
 }
 
+/// The clones in the library, relative to it. Empty when there are none.
+pub fn nested_clones(library_root: &Path) -> Vec<String> {
+    scan_library(library_root)
+        .repos
+        .into_iter()
+        .map(|repo| repo.rel_path)
+        .collect()
+}
+
+/// The backup feature versions the whole library as one repository. With
+/// clones inside, it would record each as a bare gitlink (their files are
+/// not backed up), and a restore or reclone rewrites the working tree under
+/// them. Every backup operation that writes is refused while a clone is
+/// there; reading the status stays possible.
+pub fn ensure_no_nested_clones(library_root: &Path) -> Result<()> {
+    let clones = nested_clones(library_root);
+    if clones.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "Backup is turned off while the library holds git repositories ({}). They are \
+         versioned on their own; backing the library up as one repository would not include \
+         their files, and restoring it could overwrite them.",
+        clones.join(", ")
+    )
+}
+
 /// Remove `user[:password]@` from a URL so a token pasted into a clone URL is
 /// neither stored nor shown. scp-style SSH remotes (`git@host:owner/repo`)
 /// carry a user name, not a secret, and are kept as they are.
