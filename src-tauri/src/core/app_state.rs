@@ -105,7 +105,8 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            // Clones are checked below, by what the repo scan would record.
+            // A clone's skills are recorded by the repo scan, which runs after
+            // the reindex: an unrecorded one is new, not lost.
             name != ".git"
                 && name != ".skills-manager"
                 && !(e.file_type().is_dir() && repo_library::is_repo_root(e.path()))
@@ -122,9 +123,7 @@ fn db_library_is_intact(store: &SkillStore) -> bool {
             walk.skip_current_dir();
         }
     }
-    repo_library::recordable_skill_dirs(&central_repo::skills_dir())
-        .iter()
-        .all(|dir| recorded.contains(&canon(dir)))
+    true
 }
 
 /// For CLI `repo set-path` / `reset-path`: also carry out the move now, unless
@@ -534,14 +533,52 @@ mod tests {
         assert!(store.get_skill_by_id("repo-1").unwrap().is_some());
         assert!(store.get_skill_by_id("repo-away").unwrap().is_some());
 
-        // An unrecorded clone skill means the database does not cover it.
-        std::fs::remove_dir_all(sync_metadata::metadata_dir().join("skills")).unwrap();
-        std::fs::create_dir_all(sync_metadata::metadata_dir().join("skills")).unwrap();
-        let other = clone.join("unrecorded");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("SKILL.md"), "---\nname: u\n---\n").unwrap();
-        let err = reindex_or_rebuild_metadata(&store).unwrap_err();
-        assert!(err.is::<sync_metadata::EmptySkillMetadata>());
+        central_repo::set_test_base_dir_override(None);
+    }
+
+    /// A library launched once (metadata written, no skills), then a repo is
+    /// cloned into it: the next launch must start, and the scan records the
+    /// clone's skills. Refusing here locked the user out of the app.
+    #[test]
+    fn a_fresh_clone_into_an_empty_library_does_not_block_startup() {
+        let (_lock, _tmp, store, skill_dir) = library_with_empty_metadata();
+        std::fs::remove_dir_all(&skill_dir).unwrap();
+        let clone = central_repo::skills_dir().join("skills-ios");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let fresh = clone.join("review");
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join("SKILL.md"), "---\nname: review\n---\n").unwrap();
+
+        reindex_or_rebuild_metadata(&store).unwrap();
+        repo_library::sync_repo_skills_unlocked(&store).unwrap();
+        assert!(store
+            .get_skill_by_central_path(&fresh.to_string_lossy())
+            .unwrap()
+            .is_some());
+        central_repo::set_test_base_dir_override(None);
+    }
+
+    /// Metadata lost while the database holds only Git project records: it
+    /// is rebuilt from the database, a clone skill not recorded yet does not
+    /// stand in the way (the scan adds it).
+    #[test]
+    fn lost_metadata_with_only_repo_records_is_rebuilt() {
+        let (_lock, _tmp, store, skill_dir) = library_with_empty_metadata();
+        std::fs::remove_dir_all(&skill_dir).unwrap();
+        let clone = central_repo::skills_dir().join("skills-ios");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let mine = clone.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("SKILL.md"), "---\nname: mine\n---\n").unwrap();
+        let unrecorded = clone.join("new");
+        std::fs::create_dir_all(&unrecorded).unwrap();
+        std::fs::write(unrecorded.join("SKILL.md"), "---\nname: new\n---\n").unwrap();
+        let mut record = skill_at("repo-1", &mine);
+        record.source_type = repo_library::SOURCE_TYPE_REPO.into();
+        store.insert_skill(&record).unwrap();
+
+        reindex_or_rebuild_metadata(&store).unwrap();
+        assert!(store.get_skill_by_id("repo-1").unwrap().is_some());
         central_repo::set_test_base_dir_override(None);
     }
 

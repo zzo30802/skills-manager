@@ -446,22 +446,6 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
     Ok(report)
 }
 
-/// The skill folders in clones that the scan records: found by
-/// [`scan_library`] and not on the ignore list. What the app counts as "the
-/// library's clone skills" when it checks the metadata against the disk.
-pub fn recordable_skill_dirs(library_root: &Path) -> Vec<PathBuf> {
-    let ignored = read_ignored();
-    scan_library(library_root)
-        .skills
-        .into_iter()
-        .filter(|s| {
-            !rel_string(&s.dir, library_root)
-                .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)))
-        })
-        .map(|s| s.dir)
-        .collect()
-}
-
 /// The record of a Git project skill whose folder is missing, rebuilt from its
 /// metadata during the reindex. `previous` is its database row, when there is
 /// one, so name, description and hash stay as they were last seen.

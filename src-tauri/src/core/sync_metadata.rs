@@ -169,7 +169,7 @@ pub(crate) fn reindex_from_metadata_unlocked(store: &SkillStore) -> Result<()> {
     }
 
     let skills = read_skill_files()?;
-    if skills.is_empty() && central_repo_has_valid_skill_dirs()? {
+    if skills.is_empty() && central_repo_has_valid_skill_dirs(store)? {
         return Err(EmptySkillMetadata.into());
     }
     ensure_unique_path_keys(&skills)?;
@@ -544,7 +544,7 @@ fn read_skill_files() -> Result<Vec<SkillMetaFile>> {
     read_json_files(metadata_dir().join("skills"))
 }
 
-fn central_repo_has_valid_skill_dirs() -> Result<bool> {
+fn central_repo_has_valid_skill_dirs(store: &SkillStore) -> Result<bool> {
     let skills_dir = central_repo::skills_dir();
     if !skills_dir.exists() {
         return Ok(false);
@@ -556,8 +556,7 @@ fn central_repo_has_valid_skill_dirs() -> Result<bool> {
         .into_iter()
         .filter_entry(|entry| {
             let name = entry.file_name().to_string_lossy();
-            // Clones are judged below, by what the repo scan would record:
-            // a skill the user removed stays in its clone on purpose.
+            // Clones are judged below, by their records.
             name != ".git"
                 && name != ".skills-manager"
                 && !(entry.file_type().is_dir() && repo_library::is_repo_root(entry.path()))
@@ -569,7 +568,14 @@ fn central_repo_has_valid_skill_dirs() -> Result<bool> {
         }
     }
 
-    Ok(!repo_library::recordable_skill_dirs(&skills_dir).is_empty())
+    // A clone's skill folders say nothing about lost metadata: a removed one
+    // stays there on purpose, and a newly cloned one is recorded by the scan
+    // after this reindex. What empty metadata would cost is the Git project
+    // records the database already holds (their presets and tags).
+    Ok(store
+        .get_all_skills()?
+        .iter()
+        .any(|skill| skill.source_type == repo_library::SOURCE_TYPE_REPO))
 }
 
 fn read_scenario_files() -> Result<Vec<ScenarioMetaFile>> {
