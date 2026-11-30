@@ -221,7 +221,9 @@
       "snapshots": "Snapshots"
     },
     "credentialsMigrated": "The access token found in your backup URL was moved to the system keychain. It no longer appears in any file.",
-    "restoreSafetyPoint": "Your previous state was saved as snapshot {{tag}} — you can restore it from the history at any time."
+    "restoreSafetyPoint": "Your previous state was saved as snapshot {{tag}} — you can restore it from the history at any time.",
+    "repoClones": "Backup is turned off: the library holds git repositories ({{repos}}). They are versioned on their own, and backing the library up as one repository could overwrite their files on restore.",
+    "repoClonesExistingGit": "The library folder also holds a .git from an earlier backup. Skills Manager does not delete it; remove it yourself if you no longer need it."
   },
   "firstRun": {
     "title": "Start fresh, or restore from a backup?",
@@ -404,7 +406,8 @@
       "import": "Imported",
       "git": "Git",
       "skillssh": "skills.sh",
-      "website": "Website"
+      "website": "Website",
+      "repo": "Git project"
     },
     "groupBySource": "Group by source",
     "sourcePicker": {
@@ -496,6 +499,19 @@
       "executableHint": "Executable file",
       "location": "Location",
       "lastCheckedLabel": "Last checked"
+    },
+    "repo": {
+      "missing": "Missing",
+      "missingHint": "This skill's folder is not on disk right now (a branch switch, rename or move in {{repo}}). Its presets and tags are kept, and it comes back as it was when the folder does.",
+      "sameName": "Same name",
+      "sameNameHint": "Its folder has the same name as {{others}}. Only one of them can be deployed to an agent folder.",
+      "managedByGit": "Versioned in the git repository {{repo}}. Edit it there, then commit and push with git; Skills Manager never updates or deletes its files.",
+      "copyDeployed": "{{agents}} received a copy of this skill: changes made there do not reach the git repository.",
+      "remove": "Remove",
+      "removeRecord": "Remove record",
+      "removeConfirm": "Remove \"{{name}}\" from Skills Manager? Its deployments to agents and projects and its record are removed. The files in the git repository are not deleted; you can list it again under Settings → Git projects.",
+      "removeMissingConfirm": "Remove the record of \"{{name}}\"? Its folder is no longer on disk, and its presets and tags are dropped with the record.",
+      "batchNote": "For the {{count}} Git project skill(s) among them, only the records and deployments are removed; their files stay in the git repository."
     }
   },
   "install": {
@@ -829,7 +845,23 @@
     "trayIconDesc": "Show an icon in the system tray for quick Show and Quit actions.",
     "trayIcon_on": "Show",
     "trayIcon_off": "Hide",
-    "trayIconOffHint": "Tray icon is hidden, so closing the window will quit the app."
+    "trayIconOffHint": "Tray icon is hidden, so closing the window will quit the app.",
+    "repos": {
+      "title": "Git projects",
+      "desc": "Git repositories cloned into the library folder. Their skills are listed as Git projects: deploy them as usual, version them with git in the clone. Skills Manager never updates or deletes their files.",
+      "rescan": "Rescan",
+      "rescanned": "Library rescanned",
+      "empty": "No git repository in the library yet. Clone one into the library folder, then rescan.",
+      "noRemote": "No remote",
+      "detached": "detached",
+      "missing": "Missing",
+      "forget": "Remove from list",
+      "ignoredTitle": "Removed skills",
+      "ignoredDesc": "Git project skills you removed from Skills Manager. Their folders stay in the repository; restore one to list it again.",
+      "ignoredGone": "The folder is no longer there",
+      "unignore": "Restore",
+      "unignored": "\"{{path}}\" is listed again"
+    }
   },
   "closeAction": {
     "title": "Close behavior",

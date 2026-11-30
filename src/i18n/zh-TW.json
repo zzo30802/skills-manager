@@ -221,7 +221,9 @@
       "snapshots": "快照"
     },
     "credentialsMigrated": "偵測到備份位址中包含存取權杖，已將其轉移至系統鑰匙圈，不再出現在任何檔案中。",
-    "restoreSafetyPoint": "還原前的狀態已儲存為備份點 {{tag}}，可隨時從歷史中還原。"
+    "restoreSafetyPoint": "還原前的狀態已儲存為備份點 {{tag}}，可隨時從歷史中還原。",
+    "repoClones": "備份已停用：中央倉庫中有 git repo（{{repos}}）。它們各自版控，把整個中央倉庫當成一個 repo 備份，還原時可能蓋掉它們的檔案。",
+    "repoClonesExistingGit": "中央倉庫資料夾裡還有先前備份留下的 .git。Skills Manager 不會刪除它，不再需要時請自行移除。"
   },
   "firstRun": {
     "title": "全新開始，還是從備份還原？",
@@ -398,7 +400,8 @@
       "import": "匯入",
       "git": "Git",
       "skillssh": "skills.sh",
-      "website": "網站"
+      "website": "網站",
+      "repo": "Git 專案"
     },
     "tags": {
       "filter": "標籤",
@@ -463,6 +466,19 @@
       "apply": "同步 {{count}} 項",
       "noAgents": "沒有已安裝並啟用的 Agent。",
       "allSynced": "選取的 Skill 都已同步到這個 Agent"
+    },
+    "repo": {
+      "missing": "遺失",
+      "missingHint": "這個 Skill 的資料夾目前不在磁碟上（可能在 {{repo}} 切換了分支、改名或移動）。它的 Preset 和標籤會保留，資料夾回來後會自動恢復。",
+      "sameName": "同名",
+      "sameNameHint": "它的資料夾和 {{others}} 同名，同一個 Agent 資料夾只能部署其中一個。",
+      "managedByGit": "由 git repo {{repo}} 進行版本控制。請在那裡修改，再用 git commit / push 上傳；Skills Manager 不會更新或刪除它的檔案。",
+      "copyDeployed": "{{agents}} 收到的是這個 Skill 的副本：在那裡的修改不會回到 git repo。",
+      "remove": "移除",
+      "removeRecord": "移除紀錄",
+      "removeConfirm": "要從 Skills Manager 移除「{{name}}」嗎？它在各 Agent 和專案的部署以及紀錄會被移除。git repo 裡的檔案不會刪除，之後可以在「設定 → Git 專案」重新加回。",
+      "removeMissingConfirm": "要移除「{{name}}」的紀錄嗎？它的資料夾已不在磁碟上，Preset 和標籤也會一併移除。",
+      "batchNote": "其中 {{count}} 個 Git 專案 Skill 只會移除紀錄和部署，檔案會保留在 git repo 中。"
     }
   },
   "install": {
@@ -793,7 +809,23 @@
     "trayIconDesc": "在系統匣中顯示圖示，方便快速顯示或結束應用程式。",
     "trayIcon_on": "顯示",
     "trayIcon_off": "隱藏",
-    "trayIconOffHint": "系統匣圖示已隱藏，關閉視窗時會直接結束應用程式。"
+    "trayIconOffHint": "系統匣圖示已隱藏，關閉視窗時會直接結束應用程式。",
+    "repos": {
+      "title": "Git 專案",
+      "desc": "在中央倉庫資料夾中 git clone 的 repo。其中的 Skill 顯示為 Git 專案：照常部署，在 clone 裡用 git 版控。Skills Manager 不會更新或刪除它們的檔案。",
+      "rescan": "重新掃描",
+      "rescanned": "已重新掃描中央倉庫",
+      "empty": "中央倉庫裡還沒有 git repo。在中央倉庫資料夾中 clone 一個，再重新掃描。",
+      "noRemote": "沒有遠端",
+      "detached": "detached",
+      "missing": "遺失",
+      "forget": "從清單移除",
+      "ignoredTitle": "已移除的 Skill",
+      "ignoredDesc": "你從 Skills Manager 移除的 Git 專案 Skill。資料夾仍在 repo 中，取消忽略後會重新列出。",
+      "ignoredGone": "資料夾已不存在",
+      "unignore": "取消忽略",
+      "unignored": "已重新列出「{{path}}」"
+    }
   },
   "closeAction": {
     "title": "關閉行為",

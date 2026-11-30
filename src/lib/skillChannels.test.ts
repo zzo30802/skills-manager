@@ -11,8 +11,8 @@ describe("channelsForSkills", () => {
   });
 
   it("keeps the documented order regardless of what the library holds", () => {
-    const mixed = [skill("skillssh"), skill("local"), skill("git"), skill("import")];
-    expect(channelsForSkills(mixed)).toEqual(["local", "import", "git", "skillssh"]);
+    const mixed = [skill("skillssh"), skill("local"), skill("git"), skill("repo"), skill("import")];
+    expect(channelsForSkills(mixed)).toEqual(["repo", "local", "import", "git", "skillssh"]);
   });
 
   it("adds the site channel only when the library holds one", () => {

@@ -304,6 +304,45 @@ export interface InstallLocalResult {
 export const deleteManagedSkills = (skillIds: string[]) =>
   invoke<BatchDeleteSkillsResult>("delete_managed_skills", { skillIds });
 
+// ── Git projects (clones in the library) ──
+
+export interface RepoSyncReport {
+  repos: number;
+  added: number;
+  converted: number;
+  updated: number;
+  missing: number;
+  restored: number;
+}
+
+export interface LibraryRepo {
+  /** Relative to the library's skills folder. */
+  rel_path: string;
+  origin_url: string | null;
+  branch: string | null;
+  /** Last seen, no longer on disk. */
+  missing: boolean;
+}
+
+export interface IgnoredRepoSkill {
+  /** Relative to the library's skills folder. */
+  path: string;
+  exists: boolean;
+}
+
+export const rescanLibraryRepos = () => invoke<RepoSyncReport>("rescan_library_repos");
+
+export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos");
+
+export const forgetLibraryRepo = (relPath: string) =>
+  invoke<void>("forget_library_repo", { relPath });
+
+export const listIgnoredRepoSkills = () =>
+  invoke<IgnoredRepoSkill[]>("list_ignored_repo_skills");
+
+export const unignoreRepoSkill = (path: string) =>
+  invoke<RepoSyncReport>("unignore_repo_skill", { path });
+
 export const installLocal = (sourcePath: string, name?: string) =>
   invoke<InstallLocalResult>("install_local", { sourcePath, name: name || null });
 

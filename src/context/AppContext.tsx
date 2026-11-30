@@ -231,9 +231,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         clearTimeout(refreshTimer);
       }
       refreshTimer = setTimeout(() => {
-        refreshAppData().catch((error) => {
-          console.error("Failed to refresh after filesystem change:", error);
-        });
+        // First record what changed inside the library's git clones (a pull,
+        // a branch switch, a new skill folder). The scan writes nothing when
+        // nothing changed, so it cannot feed this listener a new event.
+        api
+          .rescanLibraryRepos()
+          .catch((error) => {
+            console.error("Failed to rescan library repositories:", error);
+          })
+          .then(() => refreshAppData())
+          .catch((error) => {
+            console.error("Failed to refresh after filesystem change:", error);
+          });
       }, 500);
     });
 

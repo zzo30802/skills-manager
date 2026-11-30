@@ -794,6 +794,15 @@ export function Backup() {
         </button>
       </div>
 
+      {gitStatus && gitStatus.nested_clones.length > 0 && (
+        // The backend refuses every backup write while clones are in the
+        // library; say why before the user tries.
+        <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[13px] leading-5 text-amber-600 dark:text-amber-400">
+          <p>{t("backup.repoClones", { repos: gitStatus.nested_clones.join(", ") })}</p>
+          {gitStatus.is_repo && <p className="mt-1">{t("backup.repoClonesExistingGit")}</p>}
+        </div>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <section className={cn("app-panel border p-4", statusMeta.className)}>

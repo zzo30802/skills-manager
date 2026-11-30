@@ -221,7 +221,9 @@
       "snapshots": "快照"
     },
     "credentialsMigrated": "检测到备份地址中包含访问令牌，已将其转移至系统钥匙串，不再出现在任何文件中。",
-    "restoreSafetyPoint": "恢复前的状态已保存为备份点 {{tag}}，可随时从历史中恢复。"
+    "restoreSafetyPoint": "恢复前的状态已保存为备份点 {{tag}}，可随时从历史中恢复。",
+    "repoClones": "备份已停用：中央仓库中有 git 仓库（{{repos}}）。它们各自进行版本控制，把整个中央仓库当成一个仓库备份，还原时可能覆盖它们的文件。",
+    "repoClonesExistingGit": "中央仓库文件夹里还有先前备份留下的 .git。Skills Manager 不会删除它，不再需要时请自行移除。"
   },
   "firstRun": {
     "title": "全新开始，还是从备份恢复？",
@@ -404,7 +406,8 @@
       "import": "导入",
       "git": "Git",
       "skillssh": "skills.sh",
-      "website": "网站"
+      "website": "网站",
+      "repo": "Git 项目"
     },
     "groupBySource": "按来源分组",
     "sourcePicker": {
@@ -496,6 +499,19 @@
       "executableHint": "可执行文件",
       "location": "位置",
       "lastCheckedLabel": "上次检查"
+    },
+    "repo": {
+      "missing": "缺失",
+      "missingHint": "这个 Skill 的文件夹目前不在磁盘上（可能在 {{repo}} 中切换了分支、改名或移动）。它的 Preset 和标签会保留，文件夹回来后会自动恢复。",
+      "sameName": "同名",
+      "sameNameHint": "它的文件夹和 {{others}} 同名，同一个 Agent 文件夹只能部署其中一个。",
+      "managedByGit": "由 git 仓库 {{repo}} 进行版本控制。请在那里修改，再用 git commit / push 上传；Skills Manager 不会更新或删除它的文件。",
+      "copyDeployed": "{{agents}} 收到的是这个 Skill 的副本：在那里做的修改不会回到 git 仓库。",
+      "remove": "移除",
+      "removeRecord": "移除记录",
+      "removeConfirm": "要从 Skills Manager 移除「{{name}}」吗？它在各 Agent 和项目的部署以及记录会被移除。git 仓库里的文件不会删除，之后可以在「设置 → Git 项目」重新加回。",
+      "removeMissingConfirm": "要移除「{{name}}」的记录吗？它的文件夹已不在磁盘上，Preset 和标签也会一并移除。",
+      "batchNote": "其中 {{count}} 个 Git 项目 Skill 只会移除记录和部署，文件会保留在 git 仓库中。"
     }
   },
   "install": {
@@ -829,7 +845,23 @@
     "trayIconDesc": "在系统托盘中显示图标，便于快速执行显示和退出操作。",
     "trayIcon_on": "显示",
     "trayIcon_off": "隐藏",
-    "trayIconOffHint": "托盘图标已隐藏，关闭窗口时将直接退出应用。"
+    "trayIconOffHint": "托盘图标已隐藏，关闭窗口时将直接退出应用。",
+    "repos": {
+      "title": "Git 项目",
+      "desc": "在中央仓库文件夹中 git clone 的仓库。其中的 Skill 显示为 Git 项目：照常部署，在 clone 里用 git 做版本控制。Skills Manager 不会更新或删除它们的文件。",
+      "rescan": "重新扫描",
+      "rescanned": "已重新扫描中央仓库",
+      "empty": "中央仓库里还没有 git 仓库。在中央仓库文件夹中 clone 一个，再重新扫描。",
+      "noRemote": "没有远程",
+      "detached": "detached",
+      "missing": "缺失",
+      "forget": "从列表移除",
+      "ignoredTitle": "已移除的 Skill",
+      "ignoredDesc": "你从 Skills Manager 移除的 Git 项目 Skill。文件夹仍在仓库中，恢复后会重新列出。",
+      "ignoredGone": "文件夹已不存在",
+      "unignore": "恢复",
+      "unignored": "已重新列出「{{path}}」"
+    }
   },
   "closeAction": {
     "title": "关闭行为",

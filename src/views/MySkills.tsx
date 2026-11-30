@@ -57,6 +57,7 @@ import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { countHiddenSelected, hiddenSelectionTexts } from "../lib/selectionVisibility";
 import { buildSkillRows, renderedSkillIds, type SkillListRow } from "../lib/skillRows";
 import { channelsForSkills } from "../lib/skillChannels";
+import { isMissingSkill, isRepoSkill, repoFolderName, sameNamedSkills } from "../lib/repoSkill";
 import { ChannelPills } from "../components/ChannelPills";
 import { SourcePicker } from "../components/SourcePicker";
 import { TagFilterPills } from "../components/TagFilterPills";
@@ -450,6 +451,15 @@ export function MySkills() {
     [isMultiSelect, sourceRows, selectedIds]
   );
   const hiddenTexts = hiddenSelectionTexts(t, selectedIds.size, hiddenSelectedCount);
+  // Git project skills among the selection only lose their record: say so.
+  const selectedRepoCount = useMemo(
+    () => skills.filter((skill) => selectedIds.has(skill.id) && isRepoSkill(skill)).length,
+    [skills, selectedIds]
+  );
+  const batchDeleteMessage = selectedRepoCount > 0
+    ? `${hiddenTexts.deleteConfirm} ${t("mySkills.repo.batchNote", { count: selectedRepoCount })}`
+    : hiddenTexts.deleteConfirm;
+  const sameNamed = useMemo(() => sameNamedSkills(skills), [skills]);
 
   const selectedSkill = useMemo(
     () => skills.find((skill) => skill.id === detailSkillId) || null,
@@ -681,7 +691,10 @@ export function MySkills() {
         toast.success(t("mySkills.batchDeleted", { count: result.deleted }));
       }
       if (result.failed.length > 0) {
-        toast.error(t("mySkills.batchDeleteFailed", { count: result.failed.length }));
+        // The first reason, so a refusal does not read as an unexplained failure.
+        const reason = result.errors?.[0];
+        const summary = t("mySkills.batchDeleteFailed", { count: result.failed.length });
+        toast.error(reason ? `${summary}: ${reason}` : summary);
       }
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
@@ -1131,6 +1144,8 @@ export function MySkills() {
 
   const sourceIcon = (type: string) => {
     switch (type) {
+      case "repo":
+        return <GitBranch className="h-3 w-3" />;
       case "git":
       case "skillssh":
         return <Github className="h-3 w-3" />;
@@ -1173,7 +1188,16 @@ export function MySkills() {
   }, [skills, selectedIds, viewedPreset, anyDisabled]);
 
   const sourceTypeLabel = (skill: ManagedSkill) =>
-    skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
+    isRepoSkill(skill)
+      ? `${t("mySkills.sourceFilter.repo")} · ${repoFolderName(skill)}`
+      : skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
+
+  const deleteLabel = (skill: ManagedSkill) =>
+    !isRepoSkill(skill)
+      ? t("common.delete")
+      : isMissingSkill(skill)
+        ? t("mySkills.repo.removeRecord")
+        : t("mySkills.repo.remove");
 
   const refreshLabel = (skill: ManagedSkill) =>
     skill.source_type === "local" || skill.source_type === "import"
@@ -1183,13 +1207,16 @@ export function MySkills() {
   // The "…" menu of a grid card, a list row and the detail sheet: one list so
   // the three cannot drift apart.
   const skillMenuActions = (skill: ManagedSkill): CardAction[] => [
-    {
-      key: "check",
-      label: t("mySkills.updateActions.check"),
-      icon: <RefreshCw className={cn("h-3.5 w-3.5", checkingSkillId === skill.id && "animate-spin")} />,
-      disabled: checkingSkillId === skill.id,
-      onSelect: () => handleCheckUpdate(skill),
-    },
+    // A Git project skill is updated with git in its clone, never by the app.
+    ...(isRepoSkill(skill)
+      ? []
+      : [{
+          key: "check",
+          label: t("mySkills.updateActions.check"),
+          icon: <RefreshCw className={cn("h-3.5 w-3.5", checkingSkillId === skill.id && "animate-spin")} />,
+          disabled: checkingSkillId === skill.id,
+          onSelect: () => handleCheckUpdate(skill),
+        }]),
     ...(canRefresh(skill)
       ? [{
           key: "refresh",
@@ -1201,14 +1228,33 @@ export function MySkills() {
       : []),
     {
       key: "delete",
-      label: t("common.delete"),
+      label: deleteLabel(skill),
       icon: <Trash2 className="h-3.5 w-3.5" />,
       danger: true,
       onSelect: () => setSkillToDelete(skill),
     },
   ];
 
-  const statusBadge = (skill: ManagedSkill) => {
+  const statusBadge = (
+    skill: ManagedSkill
+  ): { label: string; className: string; title?: string } | null => {
+    if (isMissingSkill(skill)) {
+      return {
+        label: t("mySkills.repo.missing"),
+        className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+        title: t("mySkills.repo.missingHint", { repo: repoFolderName(skill) }),
+      };
+    }
+    const others = sameNamed.get(skill.id);
+    if (others) {
+      return {
+        label: t("mySkills.repo.sameName"),
+        className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+        title: t("mySkills.repo.sameNameHint", {
+          others: others.map((other) => other.central_path).join(", "),
+        }),
+      };
+    }
     if (skill.update_status === "update_available") {
       return {
         label: "Update",
@@ -1567,7 +1613,8 @@ export function MySkills() {
                 <div
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
-                    isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
+                    isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
+                    isMissingSkill(skill) && "opacity-60"
                   )}
                   onClick={() =>
                     isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
@@ -1663,6 +1710,7 @@ export function MySkills() {
                               "rounded-full px-2 py-0.5 text-[13px] font-medium",
                               badge.className
                             )}
+                            title={badge.title}
                           >
                             {badge.label}
                           </span>
@@ -1749,7 +1797,8 @@ export function MySkills() {
               <div
                 className={cn(
                   "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
-                  isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
+                  isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
+                    isMissingSkill(skill) && "opacity-60"
                 )}
                 onClick={() =>
                   isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
@@ -1834,6 +1883,7 @@ export function MySkills() {
                         "rounded-full px-2 py-0.5 text-[12px] font-medium",
                         badge.className
                       )}
+                      title={badge.title}
                     >
                       {badge.label}
                     </span>
@@ -1969,14 +2019,23 @@ export function MySkills() {
       />
       <ConfirmDialog
         open={batchDeleteConfirm}
-        message={hiddenTexts.deleteConfirm}
+        message={batchDeleteMessage}
         onClose={() => setBatchDeleteConfirm(false)}
         onConfirm={handleBatchDelete}
       />
       <ConfirmDialog
         open={skillToDelete !== null}
-        title={t("mySkills.delete")}
-        message={t("mySkills.deleteConfirm", { name: skillToDelete?.name || "" })}
+        title={skillToDelete && isRepoSkill(skillToDelete) ? deleteLabel(skillToDelete) : t("mySkills.delete")}
+        message={
+          skillToDelete && isRepoSkill(skillToDelete)
+            ? t(
+                isMissingSkill(skillToDelete)
+                  ? "mySkills.repo.removeMissingConfirm"
+                  : "mySkills.repo.removeConfirm",
+                { name: skillToDelete.name }
+              )
+            : t("mySkills.deleteConfirm", { name: skillToDelete?.name || "" })
+        }
         onClose={() => setSkillToDelete(null)}
         onConfirm={async () => {
           if (skillToDelete) handleDeleteSkill(skillToDelete);

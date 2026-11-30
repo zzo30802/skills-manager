@@ -28,6 +28,7 @@ function render(props: Partial<Parameters<typeof ChannelPills>[0]> = {}) {
 describe("ChannelPills", () => {
   it("renders the channels in the order it was given", () => {
     expect(render().map((pill) => pill.textContent)).toEqual([
+      "mySkills.sourceFilter.repo",
       "mySkills.sourceFilter.local",
       "mySkills.sourceFilter.import",
       "mySkills.sourceFilter.git",
@@ -39,6 +40,7 @@ describe("ChannelPills", () => {
     expect(render({ selected: new Set(["git"]) }).map((pill) => pill.getAttribute("aria-pressed"))).toEqual([
       "false",
       "false",
+      "false",
       "true",
       "false",
     ]);
@@ -47,18 +49,18 @@ describe("ChannelPills", () => {
   it("reports the channel that was clicked", () => {
     const onToggle = vi.fn();
     const shown = render({ onToggle });
-    act(() => shown[1].click());
+    act(() => shown[2].click());
     expect(onToggle).toHaveBeenCalledWith("import");
   });
 
   it("shows the site channel by name", () => {
     const shown = render({ channels: [...CHANNEL_ORDER, "well-known"] });
-    expect(shown[4].textContent).toBe("mySkills.sourceFilter.website");
+    expect(shown[CHANNEL_ORDER.length].textContent).toBe("mySkills.sourceFilter.website");
   });
 
   it("shows an unknown channel as its raw source_type", () => {
     // Dropping it would look like the filter cannot reach those skills at all.
     const shown = render({ channels: [...CHANNEL_ORDER, "zz-legacy"] });
-    expect(shown[4].textContent).toBe("zz-legacy");
+    expect(shown[CHANNEL_ORDER.length].textContent).toBe("zz-legacy");
   });
 });

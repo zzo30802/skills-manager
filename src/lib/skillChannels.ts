@@ -7,7 +7,8 @@
  */
 
 /** The channels every library can hold, in the order they are shown. */
-export const CHANNEL_ORDER = ["local", "import", "git", "skillssh"] as const;
+// `repo` first: the user's own skills, in git clones inside the library.
+export const CHANNEL_ORDER = ["repo", "local", "import", "git", "skillssh"] as const;
 
 export type KnownChannel = (typeof CHANNEL_ORDER)[number];
 

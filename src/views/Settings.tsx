@@ -59,6 +59,7 @@ import { cn, compactHomePath } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useThemeContext } from "../context/ThemeContext";
 import { AgentIcon } from "../components/AgentIcon";
+import { GitProjectsSection } from "../components/GitProjectsSection";
 import { AgentIconPicker } from "../components/AgentIconPicker";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { WhatsNewDialog } from "../components/WhatsNewDialog";
@@ -1631,6 +1632,8 @@ export function Settings() {
             </div>
           </div>
         </section>
+
+        <GitProjectsSection />
 
         {/* Proxy config */}
         <section>

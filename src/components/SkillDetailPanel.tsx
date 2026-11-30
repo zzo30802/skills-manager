@@ -10,6 +10,7 @@ import {
   FileWarning,
   FileX,
   FolderOpen,
+  GitBranch,
   Github,
   Globe,
   HardDrive,
@@ -50,6 +51,7 @@ import { SegmentedTabs, type SegmentedTab } from "./SegmentedTabs";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
+import { isMissingSkill, isRepoSkill, repoFolderName } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 import { ToggleSwitch } from "./ToggleSwitch";
 
@@ -406,9 +408,10 @@ function SkillDetailPanelContent({
           locale={i18n.language}
           checking={!!checking}
           updating={!!updating}
-          onCheckUpdate={onCheckUpdate}
+          onCheckUpdate={isRepoSkill(skill) ? undefined : onCheckUpdate}
           onRelinkSource={onRelinkSource}
           onDetachSource={onDetachSource}
+          copyAgents={copyDeployedAgents(skill, tools)}
         />
       </section>
     </div>
@@ -464,7 +467,9 @@ function SkillDetailPanelContent({
     );
   }
 
-  const sourceType = sourceTypeLabel(skill.source_type);
+  const sourceType = isRepoSkill(skill)
+    ? `${t("mySkills.sourceFilter.repo")} · ${repoFolderName(skill)}`
+    : sourceTypeLabel(skill.source_type);
   const sourceShort = shortSourceRef(skill.source_ref);
 
   return (
@@ -485,8 +490,22 @@ function SkillDetailPanelContent({
   );
 }
 
+/**
+ * Agents that received a Git project skill as a copy (copy mode, or an agent
+ * that cannot follow links): edits made there never reach the clone.
+ */
+function copyDeployedAgents(skill: ManagedSkill, tools?: ToolInfo[]): string[] {
+  if (!isRepoSkill(skill)) return [];
+  const names = skill.targets
+    .filter((target) => target.mode === "copy")
+    .map((target) => tools?.find((tool) => tool.key === target.tool)?.display_name ?? target.tool);
+  return Array.from(new Set(names));
+}
+
 function sourceIcon(type: string, className = "h-3.5 w-3.5") {
-  const Icon = type === "git" || type === "skillssh"
+  const Icon = type === "repo"
+    ? GitBranch
+    : type === "git" || type === "skillssh"
     ? Github
     : type === "local" || type === "import"
       ? HardDrive
@@ -533,6 +552,7 @@ function SourceDetails({
   onCheckUpdate,
   onRelinkSource,
   onDetachSource,
+  copyAgents,
 }: {
   skill: ManagedSkill;
   locale: string;
@@ -541,6 +561,7 @@ function SourceDetails({
   onCheckUpdate?: () => void;
   onRelinkSource?: () => void;
   onDetachSource?: () => void;
+  copyAgents: string[];
 }) {
   const { t } = useTranslation();
   const ref = skill.source_ref;
@@ -605,10 +626,13 @@ function SourceDetails({
       ),
     });
   }
-  const checkedText = skill.last_checked_at
-    ? formatRelativeTime(skill.last_checked_at, locale)
-    : t("mySkills.detail.neverChecked");
-  rows.push({ label: t("mySkills.detail.lastCheckedLabel"), value: checkedText, title: checkedText });
+  // A Git project skill is never checked: the row would only ever say "never".
+  if (!isRepoSkill(skill)) {
+    const checkedText = skill.last_checked_at
+      ? formatRelativeTime(skill.last_checked_at, locale)
+      : t("mySkills.detail.neverChecked");
+    rows.push({ label: t("mySkills.detail.lastCheckedLabel"), value: checkedText, title: checkedText });
+  }
 
   const copyPath = async () => {
     try {
@@ -643,6 +667,24 @@ function SourceDetails({
           </div>
         ))}
       </dl>
+
+      {isRepoSkill(skill) && (
+        isMissingSkill(skill) ? (
+          <p className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-600 dark:text-amber-400">
+            {t("mySkills.repo.missingHint", { repo: repoFolderName(skill) })}
+          </p>
+        ) : (
+          <p className="text-muted">
+            {t("mySkills.repo.managedByGit", { repo: repoFolderName(skill) })}
+          </p>
+        )
+      )}
+
+      {copyAgents.length > 0 && (
+        <p className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-600 dark:text-amber-400">
+          {t("mySkills.repo.copyDeployed", { agents: copyAgents.join(", ") })}
+        </p>
+      )}
 
       {skill.last_check_error && (
         <p className="line-clamp-3 break-words text-danger" title={skill.last_check_error}>

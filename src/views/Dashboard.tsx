@@ -4,6 +4,7 @@ import { Layers, CheckCircle2, Bot, Plus, Download, AlertTriangle } from "lucide
 import { useTranslation } from "react-i18next";
 import { useApp } from "../context/AppContext";
 import { AgentControlSetupCard } from "../components/AgentControlSetupCard";
+import { channelLabel } from "../lib/skillChannels";
 
 export function Dashboard() {
   const { t } = useTranslation();
@@ -146,7 +147,7 @@ export function Dashboard() {
                     <h4 className="text-[13px] text-secondary font-medium flex items-center gap-1.5">
                       {skill.name}
                       <span className="text-[11px] px-1.5 py-px rounded-full bg-surface-hover text-muted border border-border font-normal">
-                        {skill.source_type}
+                        {channelLabel(t, skill.source_type)}
                       </span>
                     </h4>
                     <p className="text-[13px] text-muted mt-px">
