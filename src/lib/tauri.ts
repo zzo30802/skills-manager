@@ -316,6 +316,8 @@ export interface RepoSyncReport {
   /** Skills whose whole clone is gone from the library. */
   repo_missing: number;
   restored: number;
+  /** Records dropped because no branch or tag of their clone has the skill any more. */
+  cleared: number;
 }
 
 export interface LibraryRepo {

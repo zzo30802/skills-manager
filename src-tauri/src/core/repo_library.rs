@@ -12,12 +12,14 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+use super::audit_log::AuditDraft;
 use super::central_repo;
 use super::content_hash;
 use super::error::AppError;
 use super::repo_lock::RepoLock;
 use super::skill_metadata;
 use super::skill_store::{SkillRecord, SkillStore};
+use super::sync_engine;
 use super::sync_metadata;
 
 /// Source type of a skill that lives inside a clone in the library.
@@ -86,12 +88,15 @@ pub struct RepoSyncReport {
     pub missing: usize,
     pub repo_missing: usize,
     pub restored: usize,
+    /// Records dropped because no branch or tag of their clone has the skill
+    /// any more.
+    pub cleared: usize,
 }
 
 impl RepoSyncReport {
     /// Whether a record changed in a way the sync metadata must reflect.
     fn records_changed(&self) -> bool {
-        self.added + self.converted + self.updated > 0
+        self.added + self.converted + self.updated + self.cleared > 0
     }
 
     pub fn changed(&self) -> bool {
@@ -455,7 +460,9 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
     }
 
     // Folders that went away or came back while the app was running; the
-    // reindex at launch does the same from the metadata.
+    // reindex at launch does the same from the metadata. One that no branch
+    // or tag of its clone holds any more was deleted for good: its record
+    // goes. A clone that is gone altogether is never cleared here.
     for mut record in store.get_all_skills()? {
         if record.source_type != SOURCE_TYPE_REPO {
             continue;
@@ -466,6 +473,24 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         } else {
             absent_status(dir)
         };
+        if status == STATUS_MISSING {
+            if let Some(root) = enclosing_repo_root(dir, &library_root) {
+                let subpath = rel_string(dir, &root);
+                match skill_on_any_ref(&root, subpath.as_deref()) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        clear_gone_skill_unlocked(store, &record, &root)?;
+                        report.cleared += 1;
+                        continue;
+                    }
+                    Err(err) => log::warn!(
+                        "repo scan: cannot read the branches of {}: {err}; keeping {}",
+                        root.display(),
+                        record.central_path
+                    ),
+                }
+            }
+        }
         if record.status == status {
             continue;
         }
@@ -484,6 +509,142 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         sync_metadata::write_all_from_db_unlocked(store)?;
     }
     Ok(report)
+}
+
+/// Whether a commit that a name in the clone at `root` points to holds the
+/// skill at `subpath` (`None`: the clone's root): HEAD, a local branch, a
+/// remote-tracking branch or a tag. A stash does not count. An error means
+/// the answer is unknown, and the caller keeps the record.
+fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Error> {
+    let repo = git2::Repository::open(root)?;
+    let markers: Vec<PathBuf> = ["SKILL.md", "skill.md"]
+        .iter()
+        .map(|marker| match subpath {
+            Some(sub) => Path::new(sub).join(marker),
+            None => PathBuf::from(marker),
+        })
+        .collect();
+    let holds = |commit: git2::Commit| -> Result<bool, git2::Error> {
+        let tree = commit.tree()?;
+        for marker in &markers {
+            match tree.get_path(marker) {
+                Ok(_) => return Ok(true),
+                Err(err) if err.code() == git2::ErrorCode::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(false)
+    };
+
+    // HEAD may be detached on a commit no name points to.
+    match repo.head() {
+        Ok(head) => {
+            if holds(head.peel_to_commit()?)? {
+                return Ok(true);
+            }
+        }
+        Err(err) if err.code() == git2::ErrorCode::UnbornBranch => {}
+        Err(err) => return Err(err),
+    }
+    let mut seen = std::collections::HashSet::new();
+    for reference in repo.references()? {
+        let reference = reference?;
+        let Some(name) = reference.name() else {
+            continue;
+        };
+        seen.insert(name.to_string());
+        let counts = ["refs/heads/", "refs/remotes/", "refs/tags/"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+        if !counts {
+            continue;
+        }
+        let commit = match reference.peel_to_commit() {
+            Ok(commit) => commit,
+            // A tag on a tree or a blob names no commit.
+            Err(err) if err.code() == git2::ErrorCode::Peel => continue,
+            Err(err) => return Err(err),
+        };
+        if holds(commit)? {
+            return Ok(true);
+        }
+    }
+    // libgit2 skips a loose ref it cannot parse instead of failing, so a
+    // damaged branch would read as a deleted one. Every ref file must have
+    // come back, or the answer is unknown. (A worktree keeps most refs in
+    // the main repository's directory, which this check does not reach.)
+    let refs_dir = repo.path().join("refs");
+    for entry in WalkDir::new(&refs_dir)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Some(rel) = rel_string(entry.path(), &refs_dir) else {
+            continue;
+        };
+        let name = format!("refs/{rel}");
+        if !seen.contains(&name) {
+            return Err(git2::Error::from_str(&format!(
+                "cannot read the ref {name}"
+            )));
+        }
+    }
+    Ok(false)
+}
+
+/// Remove `link` if it is a symbolic link to `central`, a library skill folder
+/// that no longer exists: a deployment of that skill, which can only dangle.
+/// Anything else at `link`, a link elsewhere or a real folder, is left alone.
+fn remove_dangling_link_to(link: &Path, central: &Path) -> bool {
+    if central.exists() {
+        return false;
+    }
+    let is_link = std::fs::symlink_metadata(link).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link || std::fs::read_link(link).ok().as_deref() != Some(central) {
+        return false;
+    }
+    match std::fs::remove_file(link) {
+        Ok(()) => true,
+        Err(err) => {
+            log::warn!(
+                "repo scan: cannot remove the link {}: {err}",
+                link.display()
+            );
+            false
+        }
+    }
+}
+
+/// Drop the record of a Git project skill that no branch or tag of its clone
+/// has any more, with its presets and tags (cascaded), and remove the links
+/// that deployed it to agents and projects. Copies, real folders and links
+/// elsewhere are kept. The caller holds the repo lock and writes the metadata.
+fn clear_gone_skill_unlocked(
+    store: &SkillStore,
+    record: &SkillRecord,
+    repo_root: &Path,
+) -> Result<()> {
+    let central = Path::new(&record.central_path);
+    for target in store.get_targets_for_skill(&record.id)? {
+        remove_dangling_link_to(Path::new(&target.target_path), central);
+    }
+    let deploy_name = sync_engine::target_dir_name(central, &record.name);
+    for root in crate::commands::projects::all_project_skill_roots(store)? {
+        remove_dangling_link_to(&root.join(&deploy_name), central);
+    }
+    store.delete_skill(&record.id)?;
+    store.log_audit(
+        AuditDraft::new("remove")
+            .skill(record.id.clone(), record.name.clone())
+            .detail(format!(
+                "no branch or tag of {} has it any more; record cleared",
+                repo_root.display()
+            ))
+            .ok(),
+    );
+    Ok(())
 }
 
 /// The record of a Git project skill whose folder is missing, rebuilt from its
@@ -1097,11 +1258,14 @@ mod tests {
         lib.store.add_skill_to_scenario("p1", skill_id).unwrap();
     }
 
-    /// A recorded, tagged repo skill in a preset, with metadata written.
+    /// A recorded, tagged repo skill in a preset, with metadata written. It is
+    /// committed, so moving its folder away stands for checking out a branch
+    /// without it: HEAD still has it.
     fn recorded_repo_skill(lib: &Library) -> (PathBuf, PathBuf, String) {
         let ios = clone_at("skills-ios", None);
         let skill = ios.join("swiftui-review");
         write_skill(&skill, "swiftui-review");
+        commit_all(&ios, "add swiftui-review");
         sync_repo_skills_unlocked(&lib.store).unwrap();
         let id = lib.skill_at(&skill).unwrap().id;
         lib.store
@@ -1313,6 +1477,333 @@ mod tests {
         sync_repo_skills_unlocked(&lib.store).unwrap();
         assert_eq!(known_root("skills-ios"), Some(first.to_string()));
         assert_eq!(known_root("ios-renamed"), Some(first.to_string()));
+    }
+
+    /// Commit the clone's whole working tree (additions and removals) on
+    /// HEAD, as `git add -A && git commit` would.
+    fn commit_all(root: &Path, message: &str) -> git2::Oid {
+        let repo = git2::Repository::open(root).unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.update_all(["*"].iter(), None).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .unwrap()
+    }
+
+    fn switch_to(root: &Path, branch: &str) {
+        git2::Repository::open(root)
+            .unwrap()
+            .set_head(&format!("refs/heads/{branch}"))
+            .unwrap();
+    }
+
+    fn branch_here(root: &Path, branch: &str) {
+        let repo = git2::Repository::open(root).unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch(branch, &head, false).unwrap();
+    }
+
+    fn delete_branch(root: &Path, branch: &str) {
+        git2::Repository::open(root)
+            .unwrap()
+            .find_branch(branch, git2::BranchType::Local)
+            .unwrap()
+            .delete()
+            .unwrap();
+    }
+
+    /// `skills-ios` on `main` (one commit, no skill), with `new-skill`
+    /// committed on `dev` only and recorded, tagged and in a preset. Back on
+    /// `main`, whose working tree has no `new-skill`.
+    fn skill_only_on_dev(lib: &Library) -> (PathBuf, PathBuf, String) {
+        let ios = clone_at("skills-ios", None);
+        fs::write(ios.join("README.md"), "ios").unwrap();
+        commit_all(&ios, "base");
+        branch_here(&ios, "dev");
+        switch_to(&ios, "dev");
+        let skill = ios.join("new-skill");
+        write_skill(&skill, "new-skill");
+        commit_all(&ios, "add new-skill");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let id = lib.skill_at(&skill).unwrap().id;
+        lib.store
+            .set_tags_for_skill(&id, &["ios".to_string()])
+            .unwrap();
+        preset_with(lib, &id);
+        sync_metadata::write_all_from_db_unlocked(&lib.store).unwrap();
+        switch_to(&ios, "main");
+        fs::remove_dir_all(&skill).unwrap();
+        (ios, skill, id)
+    }
+
+    fn still_recorded(lib: &Library, id: &str) -> bool {
+        lib.store.get_skill_by_id(id).unwrap().is_some()
+    }
+
+    #[test]
+    fn a_skill_on_another_branch_is_kept_and_cleared_once_no_branch_has_it() {
+        let mut lib = Library::new();
+        let (ios, skill, id) = skill_only_on_dev(&lib);
+
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!((report.missing, report.cleared), (1, 0));
+        assert_eq!(
+            lib.store.get_skill_by_id(&id).unwrap().unwrap().status,
+            STATUS_MISSING
+        );
+
+        // Back on dev: the same record, presets and tags.
+        switch_to(&ios, "dev");
+        write_skill(&skill, "new-skill");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(
+            lib.store.get_skill_by_id(&id).unwrap().unwrap().status,
+            STATUS_OK
+        );
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id.clone()]
+        );
+
+        // Dropped: back to main, dev deleted.
+        switch_to(&ios, "main");
+        fs::remove_dir_all(&skill).unwrap();
+        delete_branch(&ios, "dev");
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.cleared, 1);
+        assert!(!still_recorded(&lib, &id));
+        assert!(
+            lib.store
+                .get_skill_ids_for_scenario("p1")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(lib.store.get_tags_map().unwrap().remove(&id).is_none());
+
+        // Gone from the metadata too, so a relaunch does not bring it back.
+        assert!(
+            !sync_metadata::metadata_dir()
+                .join("skills")
+                .join(format!("{id}.json"))
+                .exists()
+        );
+        lib.relaunch();
+        assert!(!still_recorded(&lib, &id));
+    }
+
+    #[test]
+    fn a_skill_carried_onto_a_newer_branch_is_kept_when_the_old_one_goes() {
+        let lib = Library::new();
+        let (ios, _skill, id) = skill_only_on_dev(&lib);
+        switch_to(&ios, "dev");
+        branch_here(&ios, "dev-v2");
+        switch_to(&ios, "main");
+        delete_branch(&ios, "dev");
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.cleared, 0);
+        assert!(still_recorded(&lib, &id));
+    }
+
+    #[test]
+    fn a_remote_branch_or_a_tag_that_has_the_skill_keeps_it() {
+        let lib = Library::new();
+        let (ios, _skill, id) = skill_only_on_dev(&lib);
+        let repo = git2::Repository::open(&ios).unwrap();
+        let dev = repo
+            .find_branch("dev", git2::BranchType::Local)
+            .unwrap()
+            .get()
+            .peel_to_commit()
+            .unwrap();
+        delete_branch(&ios, "dev");
+
+        // Each kind of name on its own keeps the record.
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let kinds: [(&str, Box<dyn Fn()>); 3] = [
+            (
+                "refs/remotes/origin/feature",
+                Box::new(|| {
+                    repo.reference("refs/remotes/origin/feature", dev.id(), false, "test")
+                        .unwrap();
+                }),
+            ),
+            (
+                "refs/tags/v1.0",
+                Box::new(|| {
+                    repo.tag("v1.0", dev.as_object(), &sig, "release", false)
+                        .unwrap();
+                }),
+            ),
+            (
+                "refs/tags/light",
+                Box::new(|| {
+                    repo.tag_lightweight("light", dev.as_object(), false)
+                        .unwrap();
+                }),
+            ),
+        ];
+        for (name, create) in &kinds {
+            create();
+            let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+            assert_eq!(report.cleared, 0, "kept while only {name} has it");
+            assert!(still_recorded(&lib, &id));
+            repo.find_reference(name).unwrap().delete().unwrap();
+        }
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.cleared, 1, "no name has it any more");
+        assert!(!still_recorded(&lib, &id));
+    }
+
+    #[test]
+    fn a_detached_head_that_has_the_skill_keeps_it() {
+        let lib = Library::new();
+        let (ios, _skill, id) = skill_only_on_dev(&lib);
+        let repo = git2::Repository::open(&ios).unwrap();
+        let dev = repo
+            .find_branch("dev", git2::BranchType::Local)
+            .unwrap()
+            .get()
+            .peel_to_commit()
+            .unwrap()
+            .id();
+        // HEAD on dev's commit with no name, then main checked out with the
+        // folder away: only the detached state had it, so check while there.
+        repo.set_head_detached(dev).unwrap();
+        delete_branch(&ios, "dev");
+        assert_eq!(sync_repo_skills_unlocked(&lib.store).unwrap().cleared, 0);
+        assert!(still_recorded(&lib, &id));
+    }
+
+    #[test]
+    fn a_skill_never_committed_is_cleared_and_one_deleted_but_not_committed_is_kept() {
+        let lib = Library::new();
+        let ios = clone_at("skills-ios", None);
+        let kept = ios.join("committed");
+        write_skill(&kept, "committed");
+        commit_all(&ios, "add committed");
+        let draft = ios.join("draft");
+        write_skill(&draft, "draft");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let kept_id = lib.skill_at(&kept).unwrap().id;
+        let draft_id = lib.skill_at(&draft).unwrap().id;
+
+        fs::remove_dir_all(&kept).unwrap();
+        fs::remove_dir_all(&draft).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!((report.missing, report.cleared), (1, 1));
+        assert!(still_recorded(&lib, &kept_id), "HEAD still has it");
+        assert!(!still_recorded(&lib, &draft_id));
+
+        // Once the deletion is committed, nothing has it.
+        commit_all(&ios, "remove committed");
+        assert_eq!(sync_repo_skills_unlocked(&lib.store).unwrap().cleared, 1);
+        assert!(!still_recorded(&lib, &kept_id));
+    }
+
+    #[test]
+    fn an_unreadable_clone_or_a_vanished_clone_never_clears_a_record() {
+        let lib = Library::new();
+        let (ios, _skill, id) = skill_only_on_dev(&lib);
+        // A ref git cannot read: the answer is unknown.
+        let dev_ref = ios.join(".git/refs/heads/dev");
+        assert!(dev_ref.is_file(), "a loose ref");
+        fs::write(&dev_ref, "not a commit id\n").unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.cleared, 0);
+        assert!(still_recorded(&lib, &id));
+
+        // The whole clone gone: never cleared by the scan.
+        fs::rename(&ios, lib.base.join("elsewhere")).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.cleared, 0);
+        assert_eq!(
+            lib.store.get_skill_by_id(&id).unwrap().unwrap().status,
+            STATUS_REPO_MISSING
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_removes_only_the_links_that_deployed_the_skill() {
+        use std::os::unix::fs::symlink;
+        let lib = Library::new();
+        let (ios, skill, id) = skill_only_on_dev(&lib);
+        let elsewhere = lib.base.join("outside");
+
+        // An agent deployment the app recorded: a link to the skill.
+        let agent_link = elsewhere.join("agent/new-skill");
+        fs::create_dir_all(agent_link.parent().unwrap()).unwrap();
+        symlink(&skill, &agent_link).unwrap();
+        lib.store
+            .insert_target(&crate::core::skill_store::SkillTargetRecord {
+                id: "t1".to_string(),
+                skill_id: id.clone(),
+                tool: "claude_code".to_string(),
+                target_path: agent_link.to_string_lossy().to_string(),
+                mode: "symlink".to_string(),
+                status: "ok".to_string(),
+                synced_at: None,
+                last_error: None,
+                source_hash: None,
+            })
+            .unwrap();
+        // Projects: a deployment link (enabled and disabled), the user's own
+        // folder of the same name, and a link of theirs pointing elsewhere.
+        let project = |name: &str| {
+            let path = elsewhere.join(name);
+            lib.store
+                .insert_project(&crate::core::skill_store::ProjectRecord {
+                    id: name.to_string(),
+                    name: name.to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    workspace_type: "project".to_string(),
+                    linked_agent_key: None,
+                    linked_agent_name: None,
+                    disabled_path: None,
+                    sort_order: 0,
+                    created_at: 1,
+                    updated_at: 1,
+                })
+                .unwrap();
+            path
+        };
+        let deployed = project("deployed").join(".claude/skills/new-skill");
+        let disabled = elsewhere.join("deployed/.claude/skills-disabled/new-skill");
+        let own = project("own").join(".claude/skills/new-skill");
+        let foreign = project("foreign").join(".claude/skills/new-skill");
+        for link in [&deployed, &disabled, &foreign] {
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+        }
+        symlink(&skill, &deployed).unwrap();
+        symlink(&skill, &disabled).unwrap();
+        write_skill(&own, "new-skill");
+        let other = elsewhere.join("other-skill");
+        write_skill(&other, "other-skill");
+        symlink(&other, &foreign).unwrap();
+
+        delete_branch(&ios, "dev");
+        assert_eq!(sync_repo_skills_unlocked(&lib.store).unwrap().cleared, 1);
+
+        for gone in [&agent_link, &deployed, &disabled] {
+            assert!(
+                fs::symlink_metadata(gone).is_err(),
+                "{} removed",
+                gone.display()
+            );
+        }
+        assert!(own.join("SKILL.md").is_file(), "the user's folder stays");
+        assert_eq!(
+            fs::read_link(&foreign).unwrap(),
+            other,
+            "a link elsewhere stays"
+        );
     }
 
     #[test]

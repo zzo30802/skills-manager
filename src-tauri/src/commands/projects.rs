@@ -145,6 +145,28 @@ fn linked_workspace_agent_name(rec: &ProjectRecord) -> String {
         .unwrap_or_else(|| rec.name.clone())
 }
 
+/// Every skills folder of every registered project, enabled and disabled:
+/// everywhere a project deployment of a library skill can be.
+pub(crate) fn all_project_skill_roots(store: &SkillStore) -> anyhow::Result<Vec<PathBuf>> {
+    let configs = agent_skill_configs(store);
+    let mut roots = Vec::new();
+    for rec in store.get_all_projects()? {
+        if rec.workspace_type == "linked" {
+            roots.push(PathBuf::from(&rec.path));
+            roots.extend(rec.disabled_path.as_ref().map(PathBuf::from));
+            continue;
+        }
+        for config in &configs {
+            let project = Path::new(&rec.path);
+            roots.push(project.join(&config.relative_skills_dir));
+            roots.push(project.join(format!("{}-disabled", config.relative_skills_dir)));
+        }
+    }
+    roots.sort();
+    roots.dedup();
+    Ok(roots)
+}
+
 fn read_workspace_skills(
     rec: &ProjectRecord,
     configs: &[project_scanner::AgentSkillConfig],
