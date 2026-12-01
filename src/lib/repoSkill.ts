@@ -10,8 +10,12 @@ export const REPO_SOURCE_TYPE = "repo";
 export const isRepoSkill = (skill: Pick<ManagedSkill, "source_type">) =>
   skill.source_type === REPO_SOURCE_TYPE;
 
-/** Its folder is not on disk (a branch switch, rename or move in the clone). */
-export const isMissingSkill = (skill: Pick<ManagedSkill, "status">) => skill.status === "missing";
+/**
+ * Its folder is not on disk: `missing` when the checked-out branch does not
+ * have it, `repo_missing` when its whole clone is gone from the library.
+ */
+export const isMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
+  skill.status === "missing" || skill.status === "repo_missing";
 
 const lastSegment = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
 

@@ -311,7 +311,10 @@ export interface RepoSyncReport {
   added: number;
   converted: number;
   updated: number;
+  /** Skills no longer on the checked-out branch (their clone is still there). */
   missing: number;
+  /** Skills whose whole clone is gone from the library. */
+  repo_missing: number;
   restored: number;
 }
 

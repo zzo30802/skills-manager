@@ -23,10 +23,15 @@ use super::sync_metadata;
 /// Source type of a skill that lives inside a clone in the library.
 pub const SOURCE_TYPE_REPO: &str = "repo";
 
-/// `skills.status` of a Git project skill whose folder is not on disk (a
-/// branch switch, rename or move in the clone). The record, its presets and
-/// tags are kept; the status returns to `ok` when the folder does.
+/// `skills.status` of a Git project skill whose folder is not on disk while
+/// its clone is: the checked-out branch does not have it (or it was renamed
+/// or moved inside the clone). The record, its presets and tags are kept; the
+/// status returns to `ok` when the folder does.
 pub const STATUS_MISSING: &str = "missing";
+/// `skills.status` of a Git project skill whose whole clone is gone from the
+/// library (deleted, renamed, moved, or on a drive that is not attached). Kept
+/// like [`STATUS_MISSING`], but the user has to relink or forget the clone.
+pub const STATUS_REPO_MISSING: &str = "repo_missing";
 const STATUS_OK: &str = "ok";
 
 /// How deep below the skills directory the scan looks, matching the other
@@ -45,6 +50,10 @@ pub struct RepoInfo {
     pub origin_url: Option<String>,
     /// The checked-out branch; `None` on a detached HEAD.
     pub branch: Option<String>,
+    /// The first commit on HEAD's first-parent line: the repository's
+    /// identity, the same in every clone of it and after a move or rename.
+    /// `None` before the first commit or when the repository cannot be read.
+    pub root_commit: Option<String>,
 }
 
 /// A skill directory inside a clone.
@@ -71,9 +80,11 @@ pub struct RepoSyncReport {
     pub added: usize,
     pub converted: usize,
     pub updated: usize,
-    /// Git project skills whose folder went missing / came back. Status lives
-    /// in the database only, so these need no metadata write.
+    /// Git project skills whose folder went missing (clone still there) /
+    /// whose clone went missing / that came back. Status lives in the database
+    /// only, so these need no metadata write.
     pub missing: usize,
+    pub repo_missing: usize,
     pub restored: usize,
 }
 
@@ -84,7 +95,7 @@ impl RepoSyncReport {
     }
 
     pub fn changed(&self) -> bool {
-        self.records_changed() || self.missing + self.restored > 0
+        self.records_changed() || self.missing + self.repo_missing + self.restored > 0
     }
 }
 
@@ -131,6 +142,17 @@ pub fn enclosing_repo_root(path: &Path, library_root: &Path) -> Option<PathBuf> 
         current = dir.parent();
     }
     None
+}
+
+/// The status of a Git project skill whose folder `dir` is not on disk:
+/// [`STATUS_MISSING`] while a clone still encloses it, [`STATUS_REPO_MISSING`]
+/// once none does.
+pub fn absent_status(dir: &Path) -> &'static str {
+    if enclosing_repo_root(dir, &central_repo::skills_dir()).is_some() {
+        STATUS_MISSING
+    } else {
+        STATUS_REPO_MISSING
+    }
 }
 
 /// Whether `path` lies inside a clone in the current library.
@@ -249,6 +271,18 @@ pub fn strip_url_credentials(url: &str) -> String {
     }
 }
 
+/// See [`RepoInfo::root_commit`].
+fn root_commit(repo: &git2::Repository) -> Option<String> {
+    let mut walk = repo.revwalk().ok()?;
+    walk.push_head().ok()?;
+    walk.simplify_first_parent().ok()?;
+    let mut last = None;
+    for oid in walk {
+        last = Some(oid.ok()?);
+    }
+    last.map(|oid| oid.to_string())
+}
+
 fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
     let rel_path = rel_string(root, library_root).unwrap_or_default();
     let Ok(repo) = git2::Repository::open(root) else {
@@ -257,6 +291,7 @@ fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
             rel_path,
             origin_url: None,
             branch: None,
+            root_commit: None,
         };
     };
     let origin_url = repo
@@ -276,6 +311,7 @@ fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
         rel_path,
         origin_url,
         branch,
+        root_commit: root_commit(&repo),
     }
 }
 
@@ -424,17 +460,21 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         if record.source_type != SOURCE_TYPE_REPO {
             continue;
         }
-        let present = Path::new(&record.central_path).is_dir();
-        let status = if present { STATUS_OK } else { STATUS_MISSING };
+        let dir = Path::new(&record.central_path);
+        let status = if dir.is_dir() {
+            STATUS_OK
+        } else {
+            absent_status(dir)
+        };
         if record.status == status {
             continue;
         }
         record.status = status.to_string();
         store.upsert_skill(&record)?;
-        if present {
-            report.restored += 1;
-        } else {
-            report.missing += 1;
+        match status {
+            STATUS_OK => report.restored += 1,
+            STATUS_MISSING => report.missing += 1,
+            _ => report.repo_missing += 1,
         }
     }
 
@@ -447,7 +487,7 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
 }
 
 /// The record of a Git project skill whose folder is missing, rebuilt from its
-/// metadata during the reindex. `previous` is its database row, when there is
+/// metadata during the reindex, with the [`absent_status`] of its folder. `previous` is its database row, when there is
 /// one, so name, description and hash stay as they were last seen.
 pub fn missing_record(
     meta: &sync_metadata::SkillMetaFile,
@@ -475,7 +515,7 @@ pub fn missing_record(
         enabled: meta.enabled,
         created_at: previous.map(|p| p.created_at).unwrap_or(now),
         updated_at: previous.map(|p| p.updated_at).unwrap_or(now),
-        status: STATUS_MISSING.to_string(),
+        status: absent_status(dir).to_string(),
         update_status: "local_only".to_string(),
         last_checked_at: previous.and_then(|p| p.last_checked_at),
         last_check_error: None,
@@ -496,6 +536,10 @@ struct KnownRepo {
     rel_path: String,
     origin_url: Option<String>,
     branch: Option<String>,
+    /// See [`RepoInfo::root_commit`]; checks that a relinked folder is the
+    /// same repository. Absent (read as `None`) in files written before it
+    /// was recorded.
+    root_commit: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -535,6 +579,7 @@ fn remember_repos(found: &[RepoInfo]) -> Result<()> {
             rel_path: info.rel_path.clone(),
             origin_url: info.origin_url.clone(),
             branch: info.branch.clone(),
+            root_commit: info.root_commit.clone(),
         };
         let key = sync_metadata::path_key(&info.rel_path);
         match repos
@@ -1179,5 +1224,109 @@ mod tests {
 
         assert!(forget_repo("skills-ios").unwrap());
         assert_eq!(list_repos().len(), 1);
+    }
+
+    #[test]
+    fn a_skill_gone_with_its_whole_clone_is_repo_missing_not_missing() {
+        let mut lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        let status = |lib: &Library| lib.store.get_skill_by_id(&id).unwrap().unwrap().status;
+
+        // Not on the checked-out branch: the clone is still there.
+        let aside = ios.join(".aside");
+        fs::rename(&skill, &aside).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!((report.missing, report.repo_missing), (1, 0));
+        assert_eq!(status(&lib), STATUS_MISSING);
+        fs::rename(&aside, &skill).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        // The whole clone moved out of the library.
+        let away = lib.base.join("elsewhere");
+        fs::rename(&ios, &away).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!((report.missing, report.repo_missing), (0, 1));
+        assert_eq!(status(&lib), STATUS_REPO_MISSING);
+
+        // The reindex at launch rebuilds the record with the same status, and
+        // keeps its presets and tags.
+        lib.store = SkillStore::new(&lib.base.join("test.db")).unwrap();
+        sync_metadata::reindex_from_metadata_unlocked(&lib.store).unwrap();
+        assert_eq!(status(&lib), STATUS_REPO_MISSING);
+        assert_eq!(
+            lib.store.get_tags_map().unwrap().remove(&id),
+            Some(vec!["ios".to_string()])
+        );
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id.clone()]
+        );
+
+        fs::rename(&away, &ios).unwrap();
+        lib.relaunch();
+        assert_eq!(status(&lib), STATUS_OK);
+    }
+
+    fn commit(root: &Path, file: &str) -> git2::Oid {
+        let repo = git2::Repository::open(root).unwrap();
+        fs::write(root.join(file), file).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(file)).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, file, &tree, &parents)
+            .unwrap()
+    }
+
+    fn known_root(rel_path: &str) -> Option<String> {
+        read_known_repos()
+            .repos
+            .into_iter()
+            .find(|r| r.rel_path == rel_path)
+            .unwrap()
+            .root_commit
+    }
+
+    #[test]
+    fn a_repo_is_identified_by_its_first_commit_in_every_clone() {
+        let lib = Library::new();
+        let ios = clone_at("skills-ios", None);
+        let first = commit(&ios, "a.txt");
+        commit(&ios, "b.txt");
+        // Another clone of it (its origin is the first one's path).
+        let copy = central_repo::skills_dir().join("ios-copy");
+        git2::Repository::clone(&ios.to_string_lossy(), &copy).unwrap();
+        commit(&copy, "c.txt");
+        // A repository with no commits yet has no identity.
+        clone_at("empty", None);
+
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(known_root("skills-ios"), Some(first.to_string()));
+        assert_eq!(known_root("ios-copy"), Some(first.to_string()));
+        assert_eq!(known_root("empty"), None);
+
+        // Kept when the clone is moved: it is still the same repository.
+        fs::rename(&ios, central_repo::skills_dir().join("ios-renamed")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(known_root("skills-ios"), Some(first.to_string()));
+        assert_eq!(known_root("ios-renamed"), Some(first.to_string()));
+    }
+
+    #[test]
+    fn a_known_repos_file_from_before_the_identity_still_reads() {
+        let _lib = Library::new();
+        fs::create_dir_all(sync_metadata::metadata_dir()).unwrap();
+        fs::write(
+            known_repos_path(),
+            r#"{"schema_version":1,"repos":[{"rel_path":"skills-ios","origin_url":null,"branch":"main"}]}"#,
+        )
+        .unwrap();
+        let repos = list_repos();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].rel_path, "skills-ios");
+        assert_eq!(known_root("skills-ios"), None);
     }
 }
