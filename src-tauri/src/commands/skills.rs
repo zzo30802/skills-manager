@@ -963,13 +963,28 @@ pub async fn list_library_repos() -> Result<Vec<repo_library::LibraryRepo>, AppE
     tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_repos())).await?
 }
 
-/// Drop a missing clone from the list.
+/// Forget a missing clone: its skills' records and links go with it.
+/// Returns how many records were cleared.
 #[tauri::command]
-pub async fn forget_library_repo(rel_path: String) -> Result<(), AppError> {
-    tauri::async_runtime::spawn_blocking(move || match repo_library::forget_repo(&rel_path) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(AppError::not_found(format!("'{rel_path}' is not listed"))),
-        Err(err) => Err(AppError::invalid_input(err.to_string())),
+pub async fn forget_library_repo(
+    rel_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<usize, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || repo_library::forget_repo(&store, &rel_path))
+        .await?
+}
+
+/// Reconnect a missing clone to the folder in the library it moved to.
+#[tauri::command]
+pub async fn relink_library_repo(
+    from_rel_path: String,
+    to_rel_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<repo_library::RelinkReport, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_library::relink_repo(&store, &from_rel_path, &to_rel_path)
     })
     .await?
 }

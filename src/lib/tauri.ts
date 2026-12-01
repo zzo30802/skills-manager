@@ -327,6 +327,15 @@ export interface LibraryRepo {
   branch: string | null;
   /** Last seen, no longer on disk. */
   missing: boolean;
+  /** For a missing clone: clones in the library that are the same repository. */
+  relink_candidates: string[];
+}
+
+export interface RelinkReport {
+  /** Skill records moved to the new location. */
+  moved: number;
+  /** Records the scan had already made there, folded into the moved ones. */
+  merged: number;
 }
 
 export interface IgnoredRepoSkill {
@@ -339,8 +348,12 @@ export const rescanLibraryRepos = () => invoke<RepoSyncReport>("rescan_library_r
 
 export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos");
 
+/** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>
-  invoke<void>("forget_library_repo", { relPath });
+  invoke<number>("forget_library_repo", { relPath });
+
+export const relinkLibraryRepo = (fromRelPath: string, toRelPath: string) =>
+  invoke<RelinkReport>("relink_library_repo", { fromRelPath, toRelPath });
 
 export const listIgnoredRepoSkills = () =>
   invoke<IgnoredRepoSkill[]>("list_ignored_repo_skills");

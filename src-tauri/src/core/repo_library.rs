@@ -479,7 +479,11 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
                 match skill_on_any_ref(&root, subpath.as_deref()) {
                     Ok(true) => {}
                     Ok(false) => {
-                        clear_gone_skill_unlocked(store, &record, &root)?;
+                        let why = format!(
+                            "no branch or tag of {} has it any more; record cleared",
+                            root.display()
+                        );
+                        clear_skill_record_unlocked(store, &record, why)?;
                         report.cleared += 1;
                         continue;
                     }
@@ -594,15 +598,31 @@ fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Er
     Ok(false)
 }
 
+/// Where a skill can be deployed as a link: its recorded agent targets and
+/// the folder of its deploy name in every registered project.
+fn deployment_link_paths(store: &SkillStore, record: &SkillRecord) -> Result<Vec<PathBuf>> {
+    let mut paths: Vec<PathBuf> = store
+        .get_targets_for_skill(&record.id)?
+        .into_iter()
+        .map(|target| PathBuf::from(target.target_path))
+        .collect();
+    let deploy_name = sync_engine::target_dir_name(Path::new(&record.central_path), &record.name);
+    for root in crate::commands::projects::all_project_skill_roots(store)? {
+        paths.push(root.join(&deploy_name));
+    }
+    Ok(paths)
+}
+
+fn is_link_to(link: &Path, target: &Path) -> bool {
+    std::fs::symlink_metadata(link).is_ok_and(|meta| meta.file_type().is_symlink())
+        && std::fs::read_link(link).ok().as_deref() == Some(target)
+}
+
 /// Remove `link` if it is a symbolic link to `central`, a library skill folder
 /// that no longer exists: a deployment of that skill, which can only dangle.
 /// Anything else at `link`, a link elsewhere or a real folder, is left alone.
 fn remove_dangling_link_to(link: &Path, central: &Path) -> bool {
-    if central.exists() {
-        return false;
-    }
-    let is_link = std::fs::symlink_metadata(link).is_ok_and(|meta| meta.file_type().is_symlink());
-    if !is_link || std::fs::read_link(link).ok().as_deref() != Some(central) {
+    if central.exists() || !is_link_to(link, central) {
         return false;
     }
     match std::fs::remove_file(link) {
@@ -617,39 +637,64 @@ fn remove_dangling_link_to(link: &Path, central: &Path) -> bool {
     }
 }
 
-/// Drop the record of a Git project skill that no branch or tag of its clone
-/// has any more, with its presets and tags (cascaded), and remove the links
-/// that deployed it to agents and projects. Copies, real folders and links
-/// elsewhere are kept. The caller holds the repo lock and writes the metadata.
-fn clear_gone_skill_unlocked(
+/// Point `link`, a symbolic link to `from`, at `to` instead, in one rename so
+/// the link is never absent. Anything else at `link` is left alone.
+fn repoint_link(link: &Path, from: &Path, to: &Path) -> bool {
+    if !is_link_to(link, from) {
+        return false;
+    }
+    let Some(name) = link.file_name() else {
+        return false;
+    };
+    let staged = link.with_file_name(format!(
+        ".{}.relink-{}",
+        name.to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(to, &staged);
+    #[cfg(not(unix))]
+    let made: std::io::Result<()> = Err(std::io::Error::other("links are relinked on unix only"));
+    let done = made.and_then(|()| std::fs::rename(&staged, link));
+    if let Err(err) = done {
+        let _ = std::fs::remove_file(&staged);
+        log::warn!(
+            "relink: cannot point {} at {}: {err}",
+            link.display(),
+            to.display()
+        );
+        return false;
+    }
+    true
+}
+
+/// Drop a Git project skill's record, with its presets and tags (cascaded),
+/// and remove the links that deployed it to agents and projects, now dangling.
+/// Copies, real folders and links elsewhere are kept. The caller holds the
+/// repo lock and writes the metadata.
+fn clear_skill_record_unlocked(
     store: &SkillStore,
     record: &SkillRecord,
-    repo_root: &Path,
+    why: String,
 ) -> Result<()> {
     let central = Path::new(&record.central_path);
-    for target in store.get_targets_for_skill(&record.id)? {
-        remove_dangling_link_to(Path::new(&target.target_path), central);
-    }
-    let deploy_name = sync_engine::target_dir_name(central, &record.name);
-    for root in crate::commands::projects::all_project_skill_roots(store)? {
-        remove_dangling_link_to(&root.join(&deploy_name), central);
+    for link in deployment_link_paths(store, record)? {
+        remove_dangling_link_to(&link, central);
     }
     store.delete_skill(&record.id)?;
     store.log_audit(
         AuditDraft::new("remove")
             .skill(record.id.clone(), record.name.clone())
-            .detail(format!(
-                "no branch or tag of {} has it any more; record cleared",
-                repo_root.display()
-            ))
+            .detail(why)
             .ok(),
     );
     Ok(())
 }
 
 /// The record of a Git project skill whose folder is missing, rebuilt from its
-/// metadata during the reindex, with the [`absent_status`] of its folder. `previous` is its database row, when there is
-/// one, so name, description and hash stay as they were last seen.
+/// metadata during the reindex, with the [`absent_status`] of its folder.
+/// `previous` is its database row, when there is one, so name, description
+/// and hash stay as they were last seen.
 pub fn missing_record(
     meta: &sync_metadata::SkillMetaFile,
     dir: &Path,
@@ -771,42 +816,287 @@ pub struct LibraryRepo {
     pub branch: Option<String>,
     /// Not on disk (any more): moved, renamed or deleted.
     pub missing: bool,
+    /// For a missing clone: the clones on disk that are the same repository
+    /// (see [`same_repository`]), where it can be relinked.
+    pub relink_candidates: Vec<String>,
+}
+
+/// Whether two clones are the same repository: by first commit when both
+/// have one, else by remote when both have one, else unknown.
+fn same_repository(a: &KnownRepo, b: &KnownRepo) -> Option<bool> {
+    match (&a.root_commit, &b.root_commit) {
+        (Some(x), Some(y)) => Some(x == y),
+        _ => match (&a.origin_url, &b.origin_url) {
+            (Some(x), Some(y)) => Some(x == y),
+            _ => None,
+        },
+    }
 }
 
 /// Every clone seen in the library, on disk or not. Read-only: call after a
 /// scan for current branch and remote.
 pub fn list_repos() -> Vec<LibraryRepo> {
     let root = central_repo::skills_dir();
-    read_known_repos()
-        .repos
-        .into_iter()
-        .map(|r| LibraryRepo {
-            missing: !is_repo_root(&root.join(&r.rel_path)),
-            rel_path: r.rel_path,
-            origin_url: r.origin_url,
-            branch: r.branch,
+    let known = read_known_repos().repos;
+    let present: Vec<&KnownRepo> = known
+        .iter()
+        .filter(|r| is_repo_root(&root.join(&r.rel_path)))
+        .collect();
+    known
+        .iter()
+        .map(|r| {
+            let missing = !present.iter().any(|p| p.rel_path == r.rel_path);
+            let relink_candidates = if missing {
+                present
+                    .iter()
+                    .filter(|p| same_repository(r, p) == Some(true))
+                    .map(|p| p.rel_path.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            LibraryRepo {
+                rel_path: r.rel_path.clone(),
+                origin_url: r.origin_url.clone(),
+                branch: r.branch.clone(),
+                missing,
+                relink_candidates,
+            }
         })
         .collect()
 }
 
-/// Drop a clone that is gone for good from the list. Refused while it is
-/// still on disk: the next scan would add it straight back.
-pub fn forget_repo(rel_path: &str) -> Result<bool> {
-    let _lock = RepoLock::acquire_foreground("forget library repository")?;
-    if is_repo_root(&central_repo::skills_dir().join(rel_path)) {
-        anyhow::bail!("'{rel_path}' is still in the library; remove the folder first");
+/// A known clone that is no longer on disk, by its relative path.
+fn known_missing_repo(rel_path: &str) -> Result<KnownRepo, AppError> {
+    let key = sync_metadata::path_key(rel_path);
+    let known = read_known_repos()
+        .repos
+        .into_iter()
+        .find(|r| sync_metadata::path_key(&r.rel_path) == key)
+        .ok_or_else(|| AppError::not_found(format!("'{rel_path}' is not a known repository")))?;
+    if is_repo_root(&central_repo::skills_dir().join(&known.rel_path)) {
+        return Err(AppError::invalid_input(format!(
+            "'{}' is still in the library",
+            known.rel_path
+        )));
     }
+    Ok(known)
+}
+
+/// The Git project skill records inside the clone at `repo_root`, on disk or not.
+fn records_under(store: &SkillStore, repo_root: &Path) -> Result<Vec<SkillRecord>> {
+    Ok(store
+        .get_all_skills()?
+        .into_iter()
+        .filter(|r| {
+            r.source_type == SOURCE_TYPE_REPO && Path::new(&r.central_path).starts_with(repo_root)
+        })
+        .collect())
+}
+
+/// Rewrite the removed-skills list for a clone that moved (`to: Some`) or
+/// was forgotten (`to: None`).
+fn move_ignored(from_rel: &str, to_rel: Option<&str>) -> Result<()> {
+    let mut file = read_ignored_file();
+    let prefix = sync_metadata::path_key(&format!("{from_rel}/"));
+    let before = file.paths.clone();
+    file.paths = file
+        .paths
+        .into_iter()
+        .filter_map(|path| {
+            let key = sync_metadata::path_key(&path);
+            if !key.starts_with(&prefix) {
+                return Some(path);
+            }
+            let rest = &path[from_rel.len() + 1..];
+            to_rel.map(|to| format!("{to}/{rest}"))
+        })
+        .collect();
+    if file.paths == before {
+        return Ok(());
+    }
+    file.paths.sort();
+    file.schema_version = IGNORED_SCHEMA_VERSION;
+    write_ignored_file(&file)
+}
+
+fn drop_known_repo(rel_path: &str) -> Result<()> {
     let mut file = read_known_repos();
     let key = sync_metadata::path_key(rel_path);
-    let before = file.repos.len();
     file.repos
         .retain(|r| sync_metadata::path_key(&r.rel_path) != key);
-    if file.repos.len() == before {
-        return Ok(false);
-    }
     file.schema_version = KNOWN_REPOS_SCHEMA_VERSION;
-    write_known_repos(&file)?;
-    Ok(true)
+    write_known_repos(&file)
+}
+
+/// Forget a clone that is gone for good: drop it from the list, clear the
+/// records of its skills (presets and tags with them) and the links that
+/// deployed them, and drop its removed-skills entries. Refused while it is
+/// still on disk. Returns how many records were cleared.
+pub fn forget_repo(store: &SkillStore, rel_path: &str) -> Result<usize, AppError> {
+    let _lock = RepoLock::acquire_foreground("forget library repository").map_err(AppError::io)?;
+    let known = known_missing_repo(rel_path)?;
+    let repo_root = central_repo::skills_dir().join(&known.rel_path);
+    let records = records_under(store, &repo_root).map_err(AppError::db)?;
+    for record in &records {
+        let why = format!("its git repository {} was forgotten", known.rel_path);
+        clear_skill_record_unlocked(store, record, why).map_err(AppError::db)?;
+    }
+    move_ignored(&known.rel_path, None).map_err(AppError::io)?;
+    drop_known_repo(&known.rel_path).map_err(AppError::io)?;
+    if !records.is_empty() {
+        sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
+    }
+    Ok(records.len())
+}
+
+/// What [`relink_repo`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RelinkReport {
+    /// Records moved to the new location.
+    pub moved: usize,
+    /// Records the scan had already made at the new location, folded into
+    /// the moved ones.
+    pub merged: usize,
+}
+
+/// Fold `dup`, a record the scan made for the same skill at its new location,
+/// into `record`: tags and presets are combined, agent deployments `record`
+/// lacks are taken over, then `dup` goes. No file is touched.
+fn merge_duplicate(store: &SkillStore, record: &SkillRecord, dup: &SkillRecord) -> Result<()> {
+    let mut tags = store.get_tags_map()?;
+    let mut merged = tags.remove(&record.id).unwrap_or_default();
+    for tag in tags.remove(&dup.id).unwrap_or_default() {
+        if !merged.contains(&tag) {
+            merged.push(tag);
+        }
+    }
+    store.set_tags_for_skill(&record.id, &merged)?;
+    let presets = store.get_scenarios_for_skill(&record.id)?;
+    for preset in store.get_scenarios_for_skill(&dup.id)? {
+        if !presets.contains(&preset) {
+            store.add_skill_to_scenario(&preset, &record.id)?;
+        }
+    }
+    let tools: Vec<String> = store
+        .get_targets_for_skill(&record.id)?
+        .into_iter()
+        .map(|t| t.tool)
+        .collect();
+    for mut target in store.get_targets_for_skill(&dup.id)? {
+        if tools.contains(&target.tool) {
+            continue;
+        }
+        target.id = uuid::Uuid::new_v4().to_string();
+        target.skill_id = record.id.clone();
+        store.insert_target(&target)?;
+    }
+    store.delete_skill(&dup.id)?;
+    Ok(())
+}
+
+/// Reconnect a clone that is gone from where it was (`from_rel`, renamed or
+/// moved) to the folder in the library it now lives in (`to_rel`). Refused
+/// unless `to_rel` is the same repository (see [`same_repository`]). Every
+/// record of its skills moves to the new location under its id, keeping
+/// presets and tags; the links the app deployed are pointed there; the
+/// removed-skills list follows. A record the scan already made at the new
+/// location is folded in. Then a scan settles the statuses.
+pub fn relink_repo(
+    store: &SkillStore,
+    from_rel: &str,
+    to_rel: &str,
+) -> Result<RelinkReport, AppError> {
+    let _lock = RepoLock::acquire_foreground("relink library repository").map_err(AppError::io)?;
+    let library = central_repo::skills_dir();
+    let old = known_missing_repo(from_rel)?;
+    let new_root = library.join(to_rel);
+    if !is_repo_root(&new_root) {
+        return Err(AppError::invalid_input(format!(
+            "'{to_rel}' is not a git repository in the library"
+        )));
+    }
+    let info = read_repo_info(&new_root, &library);
+    let new = KnownRepo {
+        rel_path: info.rel_path.clone(),
+        origin_url: info.origin_url.clone(),
+        branch: info.branch.clone(),
+        root_commit: info.root_commit.clone(),
+    };
+    match same_repository(&old, &new) {
+        Some(true) => {}
+        Some(false) => {
+            return Err(AppError::invalid_input(format!(
+                "'{}' is a different repository from '{}': their first commits or remotes differ",
+                new.rel_path, old.rel_path
+            )));
+        }
+        None => {
+            return Err(AppError::invalid_input(format!(
+                "Cannot tell whether '{}' is the same repository as '{}': there is no commit \
+                 or remote to compare",
+                new.rel_path, old.rel_path
+            )));
+        }
+    }
+
+    let old_root = library.join(&old.rel_path);
+    let mut report = RelinkReport::default();
+    for mut record in records_under(store, &old_root).map_err(AppError::db)? {
+        let old_central = PathBuf::from(&record.central_path);
+        let Ok(inside) = old_central.strip_prefix(&old_root) else {
+            continue;
+        };
+        let new_central = new_root.join(inside);
+        let new_central_str = new_central.to_string_lossy().to_string();
+        if let Some(dup) = store
+            .get_skill_by_central_path(&new_central_str)
+            .map_err(AppError::db)?
+        {
+            if dup.id != record.id {
+                merge_duplicate(store, &record, &dup).map_err(AppError::db)?;
+                report.merged += 1;
+            }
+        }
+        for link in deployment_link_paths(store, &record).map_err(AppError::db)? {
+            repoint_link(&link, &old_central, &new_central);
+        }
+        record.central_path = new_central_str;
+        record.source_ref = info.origin_url.clone();
+        record.source_branch = info.branch.clone();
+        record.status = if new_central.is_dir() {
+            STATUS_OK.to_string()
+        } else {
+            absent_status(&new_central).to_string()
+        };
+        store.upsert_skill(&record).map_err(AppError::db)?;
+        report.moved += 1;
+    }
+    move_ignored(&old.rel_path, Some(&new.rel_path)).map_err(AppError::io)?;
+    // A skill the user removed was recorded again by the scan once its clone
+    // was renamed, before its entry followed: honour the removal again (the
+    // record only; its files stay in the clone).
+    let ignored = read_ignored();
+    for record in records_under(store, &new_root).map_err(AppError::db)? {
+        let removed = rel_string(Path::new(&record.central_path), &library)
+            .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)));
+        if removed {
+            store.delete_skill(&record.id).map_err(AppError::db)?;
+        }
+    }
+    drop_known_repo(&old.rel_path).map_err(AppError::io)?;
+    remember_repos(std::slice::from_ref(&info)).map_err(AppError::io)?;
+    sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
+    store.log_audit(
+        AuditDraft::new("relink")
+            .detail(format!(
+                "git repository {} relinked to {} ({} skills)",
+                old.rel_path, new.rel_path, report.moved
+            ))
+            .ok(),
+    );
+    sync_repo_skills_unlocked(store).map_err(AppError::db)?;
+    Ok(report)
 }
 
 // ── Ignored skills ──
@@ -1367,26 +1657,28 @@ mod tests {
                 origin_url: Some("https://github.com/me/skills-ios.git".to_string()),
                 branch: Some("main".to_string()),
                 missing: false,
+                relink_candidates: Vec::new(),
             }]
         );
-        assert!(forget_repo("skills-ios").is_err(), "still on disk");
+        assert!(
+            forget_repo(&lib.store, "skills-ios").is_err(),
+            "still on disk"
+        );
 
         fs::rename(&ios, central_repo::skills_dir().join("ios-renamed")).unwrap();
         sync_repo_skills_unlocked(&lib.store).unwrap();
         let repos = list_repos();
         assert_eq!(repos.len(), 2);
-        assert!(
-            repos
-                .iter()
-                .any(|r| r.rel_path == "skills-ios" && r.missing)
-        );
+        assert!(repos.iter().any(|r| r.rel_path == "skills-ios"
+            && r.missing
+            && r.relink_candidates == vec!["ios-renamed".to_string()]));
         assert!(
             repos
                 .iter()
                 .any(|r| r.rel_path == "ios-renamed" && !r.missing)
         );
 
-        assert!(forget_repo("skills-ios").unwrap());
+        assert_eq!(forget_repo(&lib.store, "skills-ios").unwrap(), 0);
         assert_eq!(list_repos().len(), 1);
     }
 
@@ -1804,6 +2096,194 @@ mod tests {
             other,
             "a link elsewhere stays"
         );
+    }
+
+    fn agent_target(lib: &Library, skill_id: &str, link: &Path) {
+        lib.store
+            .insert_target(&crate::core::skill_store::SkillTargetRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                skill_id: skill_id.to_string(),
+                tool: "claude_code".to_string(),
+                target_path: link.to_string_lossy().to_string(),
+                mode: "symlink".to_string(),
+                status: "ok".to_string(),
+                synced_at: None,
+                last_error: None,
+                source_hash: None,
+            })
+            .unwrap();
+    }
+
+    /// A registered project at `lib.base/<name>`; returns its Claude Code
+    /// skills folder.
+    fn project_skills(lib: &Library, name: &str) -> PathBuf {
+        let path = lib.base.join(name);
+        lib.store
+            .insert_project(&crate::core::skill_store::ProjectRecord {
+                id: name.to_string(),
+                name: name.to_string(),
+                path: path.to_string_lossy().to_string(),
+                workspace_type: "project".to_string(),
+                linked_agent_key: None,
+                linked_agent_name: None,
+                disabled_path: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        let skills = path.join(".claude/skills");
+        fs::create_dir_all(&skills).unwrap();
+        skills
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relinking_a_renamed_clone_keeps_ids_presets_tags_links_and_removals() {
+        use std::os::unix::fs::symlink;
+        let mut lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        // A skill the user removed from the app: its folder stays ignored.
+        let removed = ios.join("old-one");
+        write_skill(&removed, "old-one");
+        commit_all(&ios, "add old-one");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let removed_id = lib.skill_at(&removed).unwrap().id;
+        crate::commands::skills::delete_managed_skills_by_ids(&lib.store, &[removed_id]).unwrap();
+        // Deployed as links to an agent and to a project.
+        let agent_link = lib.base.join("agent/swiftui-review");
+        fs::create_dir_all(agent_link.parent().unwrap()).unwrap();
+        symlink(&skill, &agent_link).unwrap();
+        agent_target(&lib, &id, &agent_link);
+        let project_link = project_skills(&lib, "app").join("swiftui-review");
+        symlink(&skill, &project_link).unwrap();
+
+        // Renamed: the scan records the skill again at the new path.
+        let renamed = central_repo::skills_dir().join("ios-renamed");
+        fs::rename(&ios, &renamed).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let new_skill = renamed.join("swiftui-review");
+        let dup = lib.skill_at(&new_skill).unwrap();
+        assert_ne!(dup.id, id);
+        lib.store
+            .set_tags_for_skill(&dup.id, &["later".to_string()])
+            .unwrap();
+        let listed = list_repos();
+        let old = listed.iter().find(|r| r.rel_path == "skills-ios").unwrap();
+        assert!(old.missing);
+        assert_eq!(old.relink_candidates, vec!["ios-renamed".to_string()]);
+
+        let report = relink_repo(&lib.store, "skills-ios", "ios-renamed").unwrap();
+        assert_eq!(
+            report,
+            RelinkReport {
+                moved: 1,
+                merged: 1
+            }
+        );
+
+        let record = lib.skill_at(&new_skill).unwrap();
+        assert_eq!(record.id, id, "the original record, not the scan's");
+        assert_eq!(record.status, STATUS_OK);
+        assert!(lib.store.get_skill_by_id(&dup.id).unwrap().is_none());
+        assert_eq!(
+            lib.store.get_tags_map().unwrap().remove(&id),
+            Some(vec!["ios".to_string(), "later".to_string()])
+        );
+        assert_eq!(
+            lib.store.get_skill_ids_for_scenario("p1").unwrap(),
+            vec![id.clone()]
+        );
+        assert_eq!(fs::read_link(&agent_link).unwrap(), new_skill);
+        assert_eq!(fs::read_link(&project_link).unwrap(), new_skill);
+        assert_eq!(
+            list_ignored()
+                .into_iter()
+                .map(|i| i.path)
+                .collect::<Vec<_>>(),
+            vec!["ios-renamed/old-one".to_string()]
+        );
+        assert!(
+            lib.skill_at(&renamed.join("old-one")).is_none(),
+            "still removed"
+        );
+        assert!(list_repos().iter().all(|r| r.rel_path != "skills-ios"));
+
+        lib.relaunch();
+        let record = lib.skill_at(&new_skill).unwrap();
+        assert_eq!(
+            (record.id.as_str(), record.status.as_str()),
+            (id.as_str(), STATUS_OK)
+        );
+    }
+
+    #[test]
+    fn relinking_is_refused_unless_it_is_the_same_repository_and_really_moved() {
+        let lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        let err = relink_repo(&lib.store, "skills-ios", "skills-ios").unwrap_err();
+        assert!(err.message.contains("still in the library"), "{err}");
+
+        fs::rename(&ios, lib.base.join("away")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let other = clone_at("other", None);
+        commit(&other, "x.txt");
+        fs::create_dir_all(central_repo::skills_dir().join("plain")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        let err = relink_repo(&lib.store, "skills-ios", "other").unwrap_err();
+        assert!(err.message.contains("different repository"), "{err}");
+        let err = relink_repo(&lib.store, "skills-ios", "plain").unwrap_err();
+        assert!(err.message.contains("not a git repository"), "{err}");
+        let record = lib.store.get_skill_by_id(&id).unwrap().unwrap();
+        assert_eq!(record.central_path, skill.to_string_lossy());
+        assert_eq!(record.status, STATUS_REPO_MISSING);
+    }
+
+    #[test]
+    fn relinking_is_refused_when_nothing_tells_the_repositories_apart() {
+        let lib = Library::new();
+        // No commit and no remote: no identity to compare.
+        let bare = clone_at("scratch", None);
+        write_skill(&bare.join("draft"), "draft");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        fs::rename(&bare, central_repo::skills_dir().join("scratch-2")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let err = relink_repo(&lib.store, "scratch", "scratch-2").unwrap_err();
+        assert!(err.message.contains("Cannot tell"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forgetting_a_vanished_clone_clears_its_records_links_and_removals() {
+        use std::os::unix::fs::symlink;
+        let mut lib = Library::new();
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        let removed = ios.join("old-one");
+        write_skill(&removed, "old-one");
+        ignore_skill_dir_unlocked(&removed).unwrap();
+        let project_link = project_skills(&lib, "app").join("swiftui-review");
+        symlink(&skill, &project_link).unwrap();
+
+        fs::rename(&ios, lib.base.join("away")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(forget_repo(&lib.store, "skills-ios").unwrap(), 1);
+
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+        assert!(
+            lib.store
+                .get_skill_ids_for_scenario("p1")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            fs::symlink_metadata(&project_link).is_err(),
+            "dangling link removed"
+        );
+        assert!(list_repos().is_empty());
+        assert!(list_ignored().is_empty());
+        lib.relaunch();
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
     }
 
     #[test]
