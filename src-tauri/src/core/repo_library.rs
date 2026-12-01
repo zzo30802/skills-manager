@@ -16,6 +16,7 @@ use super::audit_log::AuditDraft;
 use super::central_repo;
 use super::content_hash;
 use super::error::AppError;
+use super::removals;
 use super::repo_lock::RepoLock;
 use super::skill_metadata;
 use super::skill_store::{SkillRecord, SkillStore};
@@ -158,6 +159,105 @@ pub fn absent_status(dir: &Path) -> &'static str {
     } else {
         STATUS_REPO_MISSING
     }
+}
+
+/// The `sync_mode` setting as it applies to the library skill at
+/// `central_path`. A Git project skill is always deployed as a link, whatever
+/// the setting, so an edit made through a deployment lands in its clone; a
+/// copy would keep it away from git. Agent-specific rules applied after this
+/// (Antigravity) still decide where a link cannot work.
+pub fn sync_setting_for<'a>(central_path: &Path, configured: Option<&'a str>) -> Option<&'a str> {
+    if is_inside_repo(central_path) {
+        Some("symlink")
+    } else {
+        configured
+    }
+}
+
+/// What [`link_repo_copies`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CopyConversion {
+    pub converted: usize,
+    /// Copies left as they are because they hold content the clone does not
+    /// (edited in place), or could not be swapped.
+    pub kept: Vec<String>,
+}
+
+/// Replace the real folder `copy` with a link to `central`. The copy is set
+/// aside first and put back if the link cannot be made.
+fn swap_copy_for_link(copy: &Path, central: &Path) -> bool {
+    let Some(name) = copy.file_name() else {
+        return false;
+    };
+    let aside = copy.with_file_name(format!(
+        ".{}.backup-{}",
+        name.to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    if let Err(err) = std::fs::rename(copy, &aside) {
+        log::warn!("copy to link: cannot set {} aside: {err}", copy.display());
+        return false;
+    }
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(central, copy);
+    #[cfg(not(unix))]
+    let linked: std::io::Result<()> = Err(std::io::Error::other("links are made on unix only"));
+    if let Err(err) = linked {
+        log::warn!("copy to link: cannot link {}: {err}", copy.display());
+        if let Err(err) = std::fs::rename(&aside, copy) {
+            log::error!(
+                "copy to link: the copy of {} is left at {}: {err}",
+                copy.display(),
+                aside.display()
+            );
+        }
+        return false;
+    }
+    if let Err(err) = std::fs::remove_dir_all(&aside) {
+        log::warn!("copy to link: cannot remove {}: {err}", aside.display());
+    }
+    true
+}
+
+/// Turn the copies of Git project skills that the app deployed to agents
+/// (recorded in `copy` mode, from before such skills were always linked)
+/// into links, so an edit made there reaches the clone. Only a copy holding
+/// exactly the clone's content is replaced; one with anything of its own is
+/// kept and reported, never overwritten. Project folders are left alone:
+/// their deployments are not recorded.
+pub fn link_repo_copies(store: &SkillStore) -> Result<CopyConversion> {
+    let _lock = RepoLock::acquire_foreground("link Git project skill copies")?;
+    let mut out = CopyConversion::default();
+    for skill in store.get_all_skills()? {
+        let central = PathBuf::from(&skill.central_path);
+        if skill.source_type != SOURCE_TYPE_REPO || !central.is_dir() {
+            continue;
+        }
+        for mut target in store.get_targets_for_skill(&skill.id)? {
+            if target.mode != "copy" || target.status != "ok" {
+                continue;
+            }
+            let copy = PathBuf::from(&target.target_path);
+            if !std::fs::symlink_metadata(&copy).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let same_content = matches!(
+                (content_hash::hash_directory(&copy), content_hash::hash_directory(&central)),
+                (Ok(a), Ok(b)) if a == b
+            ) && removals::removed_paths(&copy, &central)
+                .is_ok_and(|extra| extra.is_empty());
+            if !same_content || !swap_copy_for_link(&copy, &central) {
+                out.kept.push(target.target_path.clone());
+                continue;
+            }
+            target.mode = "symlink".to_string();
+            target.source_hash = skill.content_hash.clone();
+            target.synced_at = Some(chrono::Utc::now().timestamp_millis());
+            store.insert_target(&target)?;
+            out.converted += 1;
+        }
+    }
+    Ok(out)
 }
 
 /// Whether `path` lies inside a clone in the current library.

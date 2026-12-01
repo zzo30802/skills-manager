@@ -1417,7 +1417,11 @@ fn update_project_skill_from_center_internal(
 
     let source = PathBuf::from(&managed.central_path);
     let configured_mode = store.get_setting("sync_mode").map_err(AppError::db)?;
-    let mode = project_sync_mode(store, agent, configured_mode.as_deref());
+    let mode = project_sync_mode(
+        store,
+        agent,
+        crate::core::repo_library::sync_setting_for(&source, configured_mode.as_deref()),
+    );
     // UserConfirmed: this intentionally replaces an existing project copy
     // the user chose to update, and project deployments never create
     // `skill_targets` rows, so no record could vouch for it. The
@@ -1922,7 +1926,11 @@ pub fn apply_project_deploy(
         if let Some(parent) = target_dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mode = project_sync_mode(store, &target.agent, configured_mode.as_deref());
+        let mode = project_sync_mode(
+            store,
+            &target.agent,
+            crate::core::repo_library::sync_setting_for(&target.source, configured_mode.as_deref()),
+        );
         sync_engine::sync_skill(
             &target.source,
             &target_dir,
@@ -3618,11 +3626,12 @@ mod project_plan_tests {
     #[test]
     fn update_center_never_overwrites_a_repo_skill_even_with_force() {
         let fx = fixture(&["claude_code"]);
-        fx.store.set_setting("sync_mode", "copy").unwrap();
         let demo = repo_library_skill(&fx);
-        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&demo]), &["claude_code".into()]).unwrap();
-        apply_project_deploy(&fx.store, &plan).unwrap();
-        fs::write(fx.repo.join(".claude/skills/demo/SKILL.md"), "---\nname: demo\n---\n# Edited copy\n").unwrap();
+        // A copy in the project (a Git project skill now always deploys as a
+        // link; this stands for one copied by hand or before that), edited.
+        let copy = fx.repo.join(".claude/skills/demo");
+        fs::create_dir_all(&copy).unwrap();
+        fs::write(copy.join("SKILL.md"), "---\nname: demo\n---\n# Edited copy\n").unwrap();
         let library_file = Path::new(&demo.central_path).join("SKILL.md");
         let before = fs::read_to_string(&library_file).unwrap();
 
@@ -3651,6 +3660,154 @@ mod project_plan_tests {
         assert!(fs::read_to_string(Path::new(&demo.central_path).join("SKILL.md")).unwrap().contains("# Edited in place"));
     }
 
+
+    fn is_link(path: &Path) -> bool {
+        fs::symlink_metadata(path).unwrap().file_type().is_symlink()
+    }
+
+    /// With "copy" set: a Git project skill and a plain library skill.
+    fn copy_setting_fixture() -> (Fixture, SkillRecord, SkillRecord, PathBuf) {
+        let fx = fixture(&["claude_code"]);
+        fx.store.set_setting("sync_mode", "copy").unwrap();
+        let repo_skill = repo_library_skill(&fx);
+        let plain = library_skill(&fx, "s-plain", "plain", "# Plain");
+        let global = fx._tmp.path().join("global/claude_code");
+        fs::create_dir_all(&global).unwrap();
+        (fx, repo_skill, plain, global)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repo_skill_is_linked_to_projects_and_agents_even_when_the_setting_says_copy() {
+        let (fx, repo_skill, plain, global) = copy_setting_fixture();
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&repo_skill, &plain]), &["claude_code".into()]).unwrap();
+        apply_project_deploy(&fx.store, &plan).unwrap();
+        assert!(is_link(&fx.repo.join(".claude/skills/demo")));
+        assert!(!is_link(&fx.repo.join(".claude/skills/plain")), "a plain skill follows the setting");
+
+        let managed = crate::core::scenario_service::DeployIntent::Managed;
+        for skill in [&repo_skill, &plain] {
+            crate::core::scenario_service::sync_single_skill_to_tool(&fx.store, &skill.id, "claude_code", managed).unwrap();
+        }
+        assert!(is_link(&global.join("demo")));
+        assert!(!is_link(&global.join("plain")));
+
+        // The resync that follows a setting change leaves the link alone.
+        assert_eq!(crate::core::scenario_service::resync_targets_to_sync_mode(&fx.store).unwrap(), 0);
+        assert!(is_link(&global.join("demo")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repo_skill_is_linked_by_a_preset_and_by_a_batch_deploy_under_the_copy_setting() {
+        let (fx, repo_skill, plain, global) = copy_setting_fixture();
+        let scenario = crate::core::skill_store::ScenarioRecord {
+            id: "p1".to_string(),
+            name: "iOS".to_string(),
+            description: None,
+            icon: None,
+            sort_order: 0,
+            created_at: 1,
+            updated_at: 1,
+        };
+        fx.store.insert_scenario(&scenario).unwrap();
+        for skill in [&repo_skill, &plain] {
+            fx.store.add_skill_to_scenario("p1", &skill.id).unwrap();
+        }
+        crate::core::scenario_service::apply_scenario_to_default(&fx.store, "p1").unwrap();
+        assert!(is_link(&global.join("demo")));
+        assert!(!is_link(&global.join("plain")));
+
+        let batch = fx._tmp.path().join("global/cursor");
+        fs::create_dir_all(&batch).unwrap();
+        let mut paths: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&fx.store.get_setting("custom_tool_paths").unwrap().unwrap()).unwrap();
+        paths.insert("cursor".into(), serde_json::Value::String(batch.to_string_lossy().to_string()));
+        fx.store.set_setting("custom_tool_paths", &serde_json::Value::Object(paths).to_string()).unwrap();
+        crate::core::scenario_service::apply_skills_to_tools(
+            &fx.store,
+            &ids(&[&repo_skill, &plain]),
+            &["cursor".to_string()],
+            crate::core::scenario_service::BatchApplyMode::Add,
+        )
+        .unwrap();
+        assert!(is_link(&batch.join("demo")));
+        assert!(!is_link(&batch.join("plain")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repo_skill_added_to_the_active_preset_is_linked_under_the_copy_setting() {
+        let (fx, repo_skill, _plain, global) = copy_setting_fixture();
+        let scenario = crate::core::skill_store::ScenarioRecord {
+            id: "p1".to_string(),
+            name: "iOS".to_string(),
+            description: None,
+            icon: None,
+            sort_order: 0,
+            created_at: 1,
+            updated_at: 1,
+        };
+        fx.store.insert_scenario(&scenario).unwrap();
+        fx.store.set_active_scenario("p1").unwrap();
+        fx.store.add_skill_to_scenario("p1", &repo_skill.id).unwrap();
+        crate::core::scenario_service::sync_skill_to_active_scenario(&fx.store, "p1", &repo_skill.id).unwrap();
+        assert!(is_link(&global.join("demo")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn updating_a_project_copy_of_a_repo_skill_from_the_library_makes_it_a_link() {
+        let (fx, repo_skill, _plain, _global) = copy_setting_fixture();
+        // A copy in the project, the same as the library's.
+        let copy = fx.repo.join(".claude/skills/demo");
+        fs::create_dir_all(&copy).unwrap();
+        fs::copy(Path::new(&repo_skill.central_path).join("SKILL.md"), copy.join("SKILL.md")).unwrap();
+        update_project_skill_from_center_internal(&fx.store, &fx.project_id, "demo", "claude_code").unwrap();
+        assert!(is_link(&copy));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_of_a_repo_skill_become_links_unless_they_hold_their_own_edits() {
+        let (fx, repo_skill, _plain, global) = copy_setting_fixture();
+        let mut second = library_skill(&fx, "s-repo2", "skills-ios/other", "# Other");
+        second.source_type = crate::core::repo_library::SOURCE_TYPE_REPO.to_string();
+        fx.store.upsert_skill(&second).unwrap();
+        // Copies deployed before Git project skills were always linked.
+        for (skill, edited) in [(&repo_skill, false), (&second, true)] {
+            let copy = global.join(Path::new(&skill.central_path).file_name().unwrap());
+            fs::create_dir_all(&copy).unwrap();
+            fs::copy(Path::new(&skill.central_path).join("SKILL.md"), copy.join("SKILL.md")).unwrap();
+            if edited {
+                fs::write(copy.join("SKILL.md"), "---\nname: other\n---\n# Edited here\n").unwrap();
+            }
+            fx.store
+                .insert_target(&crate::core::skill_store::SkillTargetRecord {
+                    id: format!("t-{}", skill.id),
+                    skill_id: skill.id.clone(),
+                    tool: "claude_code".to_string(),
+                    target_path: copy.to_string_lossy().to_string(),
+                    mode: "copy".to_string(),
+                    status: "ok".to_string(),
+                    synced_at: None,
+                    last_error: None,
+                    source_hash: skill.content_hash.clone(),
+                })
+                .unwrap();
+        }
+
+        let done = crate::core::repo_library::link_repo_copies(&fx.store).unwrap();
+        assert_eq!(done.converted, 1);
+        assert_eq!(done.kept, vec![global.join("other").to_string_lossy().to_string()]);
+        assert_eq!(fs::read_link(global.join("demo")).unwrap(), PathBuf::from(&repo_skill.central_path));
+        assert_eq!(fx.store.get_targets_for_skill(&repo_skill.id).unwrap()[0].mode, "symlink");
+        assert!(fs::read_to_string(global.join("other/SKILL.md")).unwrap().contains("# Edited here"));
+        assert_eq!(fx.store.get_targets_for_skill(&second.id).unwrap()[0].mode, "copy");
+        // Nothing set aside is left behind.
+        let leftovers: Vec<_> = fs::read_dir(&global).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(leftovers.is_empty());
+    }
 
     /// Two clones holding a skill folder of the same name.
     fn same_named_repo_skills(fx: &Fixture) -> (SkillRecord, SkillRecord) {

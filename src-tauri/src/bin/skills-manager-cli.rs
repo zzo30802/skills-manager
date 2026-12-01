@@ -1322,6 +1322,19 @@ fn run_skill_deployment(
     // `sync_mode` setting asks for now: the deployment rewrites it (a link
     // becomes a copy), so it has to be counted and audited (#654).
     let configured_mode = store.get_setting("sync_mode")?;
+    // A Git project skill is linked whatever the setting says.
+    let setting_for = |skill_id: &str| {
+        skills
+            .iter()
+            .find(|skill| skill.id == skill_id)
+            .map(|skill| {
+                app_lib::core::repo_library::sync_setting_for(
+                    Path::new(&skill.central_path),
+                    configured_mode.as_deref(),
+                )
+            })
+            .unwrap_or(configured_mode.as_deref())
+    };
     let existing: std::collections::HashSet<(String, String)> = existing_targets
         .iter()
         .filter(|target| {
@@ -1329,7 +1342,10 @@ fn run_skill_deployment(
                 || (target.status == "ok"
                     && scenario_service::recorded_mode_satisfies(
                         &target.mode,
-                        sync_engine::sync_mode_for_tool(&target.tool, configured_mode.as_deref()),
+                        sync_engine::sync_mode_for_tool(
+                            &target.tool,
+                            setting_for(&target.skill_id),
+                        ),
                     ))
         })
         .map(|target| (target.skill_id.clone(), target.tool.clone()))

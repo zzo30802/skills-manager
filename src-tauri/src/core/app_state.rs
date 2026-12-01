@@ -197,6 +197,25 @@ fn initialize_store_inner(
             "library repositories: scan failed ({err:#})"
         )),
     }
+    // After the scan, which turns records inside clones into Git project
+    // skills: their copies deployed before they were always linked.
+    match repo_library::link_repo_copies(&store) {
+        Ok(done) => {
+            if done.converted > 0 {
+                log::info!(
+                    "startup: linked {} copied Git project skill deployment(s)",
+                    done.converted
+                );
+            }
+            if !done.kept.is_empty() {
+                log::warn!(
+                    "startup: kept copied Git project skill deployment(s) holding their own edits: {}",
+                    done.kept.join(", ")
+                );
+            }
+        }
+        Err(err) => log::warn!("startup: Git project skill copies were not linked: {err}"),
+    }
 
     let step = Instant::now();
     let changed = scenario_service::restore_all_skills_sync_included(&store)

@@ -7,6 +7,7 @@ use std::time::Instant;
 use super::{
     central_repo, content_hash,
     error::{AppError, TargetConflictDetail},
+    repo_library,
     skill_store::{ScenarioRecord, SkillStore, SkillTargetRecord},
     sync_engine, sync_metadata, tool_adapters,
     tool_service,
@@ -88,7 +89,10 @@ pub fn collect_scenario_sync_targets(
         let adapters = enabled_installed_adapters_for_scenario_skill(store, scenario_id, &skill.id)?;
         for adapter in &adapters {
             let target = deployment_target(adapter, &target_name, &skill.id, &existing_targets);
-            let mode = sync_engine::sync_mode_for_tool(&adapter.key, configured_mode.as_deref());
+            let mode = sync_engine::sync_mode_for_tool(
+                &adapter.key,
+                repo_library::sync_setting_for(&source, configured_mode.as_deref()),
+            );
             targets.push(ScenarioSyncTarget {
                 skill_id: skill.id.clone(),
                 skill_name: skill.name.clone(),
@@ -184,6 +188,16 @@ pub fn recorded_mode_satisfies(recorded_mode: &str, desired: sync_engine::SyncMo
 /// to: enabled, known and installed.
 fn targets_off_sync_mode(store: &SkillStore) -> Result<Vec<(String, String)>, AppError> {
     let configured_mode = store.get_setting("sync_mode").map_err(AppError::db)?;
+    let central_paths: HashMap<String, PathBuf> = store
+        .get_all_skills()
+        .map_err(AppError::db)?
+        .into_iter()
+        .map(|skill| (skill.id, PathBuf::from(skill.central_path)))
+        .collect();
+    let setting_for = |skill_id: &str| match central_paths.get(skill_id) {
+        Some(central) => repo_library::sync_setting_for(central, configured_mode.as_deref()),
+        None => configured_mode.as_deref(),
+    };
     let disabled = tool_service::get_disabled_tools(store);
     let mut pairs: Vec<(String, String)> = store
         .get_all_targets()
@@ -193,7 +207,7 @@ fn targets_off_sync_mode(store: &SkillStore) -> Result<Vec<(String, String)>, Ap
         .filter(|target| {
             !recorded_mode_satisfies(
                 &target.mode,
-                sync_engine::sync_mode_for_tool(&target.tool, configured_mode.as_deref()),
+                sync_engine::sync_mode_for_tool(&target.tool, setting_for(&target.skill_id)),
             )
         })
         .filter(|target| !disabled.contains(&target.tool))
@@ -1065,7 +1079,10 @@ pub fn sync_skill_to_active_scenario(
                     }
                 }
 
-                let mode = sync_engine::sync_mode_for_tool(&adapter.key, configured_mode.as_deref());
+                let mode = sync_engine::sync_mode_for_tool(
+                    &adapter.key,
+                    repo_library::sync_setting_for(&source, configured_mode.as_deref()),
+                );
                 let same_path_record = old_targets.iter().find(|old| {
                     old.tool == adapter.key && PathBuf::from(&old.target_path) == target
                 });
@@ -1408,7 +1425,10 @@ pub fn sync_single_skill_to_tool(
         }
     }
     let configured_mode = store.get_setting("sync_mode").map_err(AppError::db)?;
-    let mode = sync_engine::sync_mode_for_tool(tool, configured_mode.as_deref());
+    let mode = sync_engine::sync_mode_for_tool(
+        tool,
+        repo_library::sync_setting_for(&source, configured_mode.as_deref()),
+    );
     // Another agent sharing this skills directory may hold the only row for
     // the path (`PathEvidence`). That row lets this agent adopt an identical
     // copy, not replace one.
@@ -1618,7 +1638,10 @@ fn apply_add(
             plan.push(PlannedPair {
                 skill: skill.clone(),
                 tool_key: tool_key.clone(),
-                mode: sync_engine::sync_mode_for_tool(tool_key, configured_mode.as_deref()),
+                mode: sync_engine::sync_mode_for_tool(
+                    tool_key,
+                    repo_library::sync_setting_for(&source, configured_mode.as_deref()),
+                ),
                 source: source.clone(),
                 target: deployment_target(adapter, &target_name, skill_id, &existing_targets),
             });
