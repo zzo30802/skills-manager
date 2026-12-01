@@ -528,6 +528,18 @@ pub(crate) fn find_best_center_match<'a>(
     let skill_hash = skill.content_hash.as_deref();
     let canonical_skill_path = std::fs::canonicalize(&skill.path).ok();
 
+    // A project folder that resolves to a library skill's own folder (a
+    // symlink deploy) *is* that skill. Nothing else can outrank it: the
+    // recorded hash goes stale the moment the user edits through the link,
+    // and another skill may share the folder name (two clones' `review`).
+    if let Some(canonical) = canonical_skill_path.as_ref() {
+        if let Some(managed) = all_managed.iter().find(|managed| {
+            std::fs::canonicalize(&managed.central_path).ok().as_ref() == Some(canonical)
+        }) {
+            return Some(managed);
+        }
+    }
+
     // source_ref is the strongest direct link there is.
     if let Some(managed) = all_managed.iter().find(|managed| {
         source_ref_matches_skill_path(&skill.path, canonical_skill_path.as_ref(), managed)
@@ -3654,6 +3666,32 @@ mod project_plan_tests {
         let err = export_skill_to_project_internal(&fx.store, android.id.clone(), fx.project_id.clone(), None).unwrap_err();
         assert!(err.message.contains("already holds the library skill") && err.message.contains("skills-ios/review"), "{err}");
         assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path), "still the first skill");
+    }
+
+    /// A link edited in place is the library skill itself, even when another
+    /// skill shares its folder name and the recorded hash is stale.
+    #[cfg(unix)]
+    #[test]
+    fn an_edited_link_to_a_same_named_repo_skill_is_never_imported_as_a_new_skill() {
+        let fx = fixture(&["claude_code"]);
+        let (ios, _android) = same_named_repo_skills(&fx);
+        let plan = plan_project_deploy(&fx.store, &fx.project_id, &ids(&[&ios]), &["claude_code".into()]).unwrap();
+        apply_project_deploy(&fx.store, &plan).unwrap();
+        let link = fx.repo.join(".claude/skills/review");
+        fs::write(link.join("SKILL.md"), "---\nname: review\n---\n# Edited in place\n").unwrap();
+        let before = fx.store.get_all_skills().unwrap().len();
+
+        let configs = agent_skill_configs(&fx.store);
+        let project = get_project_record(&fx.store, &fx.project_id).unwrap();
+        let variant = read_workspace_skills(&project, &configs).into_iter().find(|v| v.relative_path == "review").unwrap();
+        let all = fx.store.get_all_skills().unwrap();
+        let matched = find_best_center_match(&variant, &all).expect("the link names its skill");
+        assert_eq!(matched.id, ios.id);
+        assert_eq!(classify_sync_status(&variant, Some(matched)), "in_sync");
+
+        let done = import_project_skill_to_center_internal(&fx.store, fx.project_id.clone(), "review".into(), "claude_code".into(), true).unwrap();
+        assert_eq!(done.action, ProjectImportAction::Unchanged);
+        assert_eq!(fx.store.get_all_skills().unwrap().len(), before, "no new local skill");
     }
 
     #[cfg(unix)]
