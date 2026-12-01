@@ -823,7 +823,7 @@
       "ignoredTitle": "已移除的 Skill",
       "ignoredDesc": "你從 Skills Manager 移除的 Git 專案 Skill。資料夾仍在 repo 中，取消忽略後會重新列出。",
       "ignoredGone": "資料夾已不存在",
-      "unignore": "取消忽略",
+      "unignore": "還原",
       "unignored": "已重新列出「{{path}}」"
     }
   },
