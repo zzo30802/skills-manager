@@ -44,6 +44,7 @@ import { SyncDots } from "../components/SyncDots";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
+import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import type {
@@ -229,6 +230,7 @@ export function MySkills() {
   // that jumps to the Backup page (merge-engine design §4 UI).
   const [conflictIds, setConflictIds] = useState<Set<string>>(new Set());
   useEffect(() => {
+    if (!BACKUP_ENABLED) return;
     api.gitBackupPendingConflicts()
       .then((rows) => setConflictIds(new Set(rows.map((row) => row.skill_id))))
       .catch(() => setConflictIds(new Set()));
@@ -532,6 +534,7 @@ export function MySkills() {
   }, []);
 
   useEffect(() => {
+    if (!BACKUP_ENABLED) return;
     (async () => {
       const savedRemote = (await api.getSettings("git_backup_remote_url").catch(() => null))?.trim() || "";
       const status = await api.gitBackupStatus().catch(() => null);
@@ -543,6 +546,7 @@ export function MySkills() {
   }, []);
 
   useEffect(() => {
+    if (!BACKUP_ENABLED) return;
     const handleWindowFocus = () => {
       refreshGitStatus();
     };
@@ -561,6 +565,7 @@ export function MySkills() {
   }, [refreshGitStatus]);
 
   useEffect(() => {
+    if (!BACKUP_ENABLED) return;
     const timer = window.setTimeout(() => {
       refreshGitStatusLocal();
     }, 400);
@@ -1330,7 +1335,7 @@ export function MySkills() {
         {/* Keep all library actions in one toolbar so they wrap together. */}
         <div className="flex items-center gap-3">
           <div className="app-segmented app-toolbar-segmented shrink-0">
-            {(() => {
+            {BACKUP_ENABLED && (() => {
               const mode = getGitToolbarMode();
               const meta = getGitStatusMeta(mode);
               const Icon = meta.icon;
@@ -1352,7 +1357,10 @@ export function MySkills() {
             <button
               onClick={handleCheckAllUpdates}
               disabled={checkingAll}
-              className="ml-2 mr-2 inline-flex items-center gap-1 rounded-md border-l border-border-subtle pl-4 pr-3 py-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50"
+              className={cn(
+                "mr-2 inline-flex items-center gap-1 rounded-md py-2 pr-3 text-[13px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50",
+                BACKUP_ENABLED ? "ml-2 border-l border-border-subtle pl-4" : "pl-3"
+              )}
             >
               <RefreshCw className={cn("h-3.5 w-3.5", checkingAll && "animate-spin")} />
               {t("mySkills.updateActions.checkAll")}

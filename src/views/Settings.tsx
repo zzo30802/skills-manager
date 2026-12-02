@@ -64,6 +64,7 @@ import { AgentIconPicker } from "../components/AgentIconPicker";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { WhatsNewDialog } from "../components/WhatsNewDialog";
 import { loadChangelog, selectWhatsNew, type ChangelogEntry } from "../lib/changelog";
+import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
 import { applyTextSize } from "../lib/textScale";
 import { getErrorMessage } from "../lib/error";
@@ -1740,7 +1741,7 @@ export function Settings() {
         </section>
 
         {/* Git sync config */}
-        <section>
+        {BACKUP_ENABLED && <section>
           <h2 className="app-section-title mb-3">
             {t("settings.gitSyncConfig")}
           </h2>
@@ -1838,7 +1839,7 @@ export function Settings() {
               </div>
             </div>
           </div>
-        </section>
+        </section>}
 
         {/* About */}
         <section className="space-y-2">

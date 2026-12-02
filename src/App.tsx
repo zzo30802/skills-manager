@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AppProvider } from "./context/AppContext";
 import { ThemeProvider, useThemeContext } from "./context/ThemeContext";
@@ -15,6 +15,7 @@ import { InstallSkills } from "./views/InstallSkills";
 import { Settings } from "./views/Settings";
 import { ProjectDetail } from "./views/ProjectDetail";
 import { Backup } from "./views/Backup";
+import { BACKUP_ENABLED } from "./lib/features";
 
 function ThemedToaster() {
   const { resolvedTheme } = useThemeContext();
@@ -47,14 +48,14 @@ function App() {
               <Route path="/lobster-workspace" element={<WorkspaceView config={LOBSTER_WORKSPACE_CONFIG} />} />
               <Route path="/lobster-workspace/:agentKey" element={<WorkspaceView config={LOBSTER_WORKSPACE_CONFIG} />} />
               <Route path="/install" element={<InstallSkills />} />
-              <Route path="/backup" element={<Backup />} />
+              <Route path="/backup" element={BACKUP_ENABLED ? <Backup /> : <Navigate to="/" replace />} />
               <Route path="/project/:id" element={<ProjectDetail />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
           </Routes>
           <HelpDialog />
           <CloseActionGuard />
-          <FirstRunRestoreDialog />
+          {BACKUP_ENABLED && <FirstRunRestoreDialog />}
           <WhatsNewOnUpdate />
         </BrowserRouter>
         <ThemedToaster />

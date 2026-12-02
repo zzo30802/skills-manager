@@ -18,11 +18,11 @@
   "help": {
     "eyebrow": "操作指南",
     "title": "快速上手 Skills Manager",
-    "description": "最快路徑：安裝 Skill → 開啟全域工作區 → 點擊 Preset 按鈕啟用。按 ⌘K 可隨時呼出命令面板。按需使用專案工作區、Git 備份和設定。",
+    "description": "最快路徑：安裝 Skill → 開啟全域工作區 → 點擊 Preset 按鈕啟用。按 ⌘K 可隨時呼出命令面板。按需使用專案工作區和設定。",
     "items": {
       "workflows": {
         "title": "推薦工作流程",
-        "description": "單一 Agent 用戶：安裝 Skill → 開啟全域工作區 → 點擊 Preset 按鈕啟用，或點 + 新增 Skill 從技能庫挑選並即時切換目標 Agent。多專案用戶：開啟專案工作區，同樣可用 Preset 按鈕或 + 新增 Skill 彈窗為該專案的 Agent 設定 Skill。多機用戶：在設定頁開啟 Git 備份，把技能庫在多台裝置間同步。"
+        "description": "單一 Agent 用戶：安裝 Skill → 開啟全域工作區 → 點擊 Preset 按鈕啟用，或點 + 新增 Skill 從技能庫挑選並即時切換目標 Agent。多專案用戶：開啟專案工作區，同樣可用 Preset 按鈕或 + 新增 Skill 彈窗為該專案的 Agent 設定 Skill。"
       },
       "presets": {
         "title": "Preset",
@@ -50,7 +50,7 @@
       },
       "settings": {
         "title": "設定",
-        "description": "管理 Agent 路徑與開關、自訂 Agent、拖曳調整 Agent 在全應用中的顯示順序、同步模式、主題字級、語言、網路代理、Git 遠端、AI 搜尋 Key，以及應用更新。可用「匯出日誌」把最近日誌與安裝/移除/更新/同步活動打包成壓縮檔，方便提交 Issue。"
+        "description": "管理 Agent 路徑與開關、自訂 Agent、拖曳調整 Agent 在全應用中的顯示順序、同步模式、主題字級、語言、網路代理、AI 搜尋 Key，以及應用更新。可用「匯出日誌」把最近日誌與安裝/移除/更新/同步活動打包成壓縮檔，方便提交 Issue。"
       }
     }
   },
