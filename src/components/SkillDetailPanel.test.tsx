@@ -280,7 +280,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
   it("names its clone and the checked-out branch", async () => {
     await render(true, repoSkill);
     expect(document.body.textContent).toContain("skills-ios · dev");
-    expect(document.body.textContent).toContain('mySkills.repo.managedByGit{"repo":"skills-ios"}');
+    expect(document.body.textContent).not.toContain("mySkills.repo.repoMissingHint");
   });
 
   it("points a skill whose clone left the library to Settings", async () => {

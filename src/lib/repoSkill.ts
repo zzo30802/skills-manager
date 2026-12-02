@@ -10,13 +10,6 @@ export const REPO_SOURCE_TYPE = "repo";
 export const isRepoSkill = (skill: Pick<ManagedSkill, "source_type">) =>
   skill.source_type === REPO_SOURCE_TYPE;
 
-/**
- * Its folder is not on disk: `missing` when the checked-out branch does not
- * have it, `repo_missing` when its whole clone is gone from the library.
- */
-export const isMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
-  skill.status === "missing" || skill.status === "repo_missing";
-
 /** Off the checked-out branch of its clone: hidden until that branch is back. */
 export const isOffBranchSkill = (skill: Pick<ManagedSkill, "status">) => skill.status === "missing";
 

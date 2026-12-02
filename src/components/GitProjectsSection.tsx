@@ -105,8 +105,8 @@ export function GitProjectsSection() {
       confirmLabel: t("settings.repos.forget"),
       run: () =>
         run(`forget:${repo.rel_path}`, async () => {
-          const cleared = await api.forgetLibraryRepo(repo.rel_path);
-          return t("settings.repos.forgotten", { repo: repo.rel_path, count: cleared });
+          await api.forgetLibraryRepo(repo.rel_path);
+          return t("settings.repos.forgotten", { repo: repo.rel_path });
         }),
     });
   };
@@ -125,8 +125,8 @@ export function GitProjectsSection() {
 
   const relink = (repo: LibraryRepo, to: string) =>
     run(`relink:${repo.rel_path}`, async () => {
-      const report = await api.relinkLibraryRepo(repo.rel_path, to);
-      return t("settings.repos.relinked", { from: repo.rel_path, to, count: report.moved });
+      await api.relinkLibraryRepo(repo.rel_path, to);
+      return t("settings.repos.relinked", { to });
     });
 
   return (
@@ -149,7 +149,6 @@ export function GitProjectsSection() {
         </button>
       </div>
       <div className="app-panel overflow-hidden divide-y divide-border-faint">
-        <p className="px-5 py-3 text-[12px] text-muted">{t("settings.repos.desc")}</p>
         {repos.length === 0 ? (
           <p className="px-5 py-3 text-[12px] text-muted">{t("settings.repos.empty")}</p>
         ) : (
@@ -196,7 +195,6 @@ export function GitProjectsSection() {
 
                 {repo.missing && (
                   <div className="mt-2 space-y-1.5 pl-[26px]">
-                    <p className="text-[12px] text-muted">{t("settings.repos.missingDesc")}</p>
                     {repo.relink_candidates.length === 0 ? (
                       <p className="text-[12px] text-muted">{t("settings.repos.noCandidates")}</p>
                     ) : (
@@ -235,7 +233,6 @@ export function GitProjectsSection() {
                     </button>
                     {open && (
                       <div className="mt-1.5 space-y-1.5">
-                        <p className="text-[12px] text-muted">{t("settings.repos.hiddenDesc")}</p>
                         {repoHidden.map((skill) => (
                           <div key={skill.id} className="flex items-center gap-3">
                             <span className="min-w-0 shrink-0 truncate text-[12px] text-secondary" title={skill.path}>
@@ -278,8 +275,7 @@ export function GitProjectsSection() {
         )}
         {ignored.length > 0 && (
           <div className="px-5 py-3">
-            <h3 className="text-[13px] font-semibold text-primary">{t("settings.repos.ignoredTitle")}</h3>
-            <p className="mt-0.5 mb-2 text-[12px] text-muted">{t("settings.repos.ignoredDesc")}</p>
+            <h3 className="mb-2 text-[13px] font-semibold text-primary">{t("settings.repos.ignoredTitle")}</h3>
             <div className="space-y-1.5">
               {ignored.map((skill) => (
                 <div key={skill.path} className="flex items-center gap-3">

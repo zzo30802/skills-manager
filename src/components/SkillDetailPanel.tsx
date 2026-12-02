@@ -51,7 +51,7 @@ import { SegmentedTabs, type SegmentedTab } from "./SegmentedTabs";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
-import { isMissingSkill, isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
+import { isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 import { ToggleSwitch } from "./ToggleSwitch";
 
@@ -668,18 +668,10 @@ function SourceDetails({
         ))}
       </dl>
 
-      {isRepoSkill(skill) && (
-        isMissingSkill(skill) ? (
-          <p className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-600 dark:text-amber-400">
-            {t(isRepoMissingSkill(skill) ? "mySkills.repo.repoMissingHint" : "mySkills.repo.missingHint", {
-              repo: repoFolderName(skill),
-            })}
-          </p>
-        ) : (
-          <p className="text-muted">
-            {t("mySkills.repo.managedByGit", { repo: repoFolderName(skill) })}
-          </p>
-        )
+      {isRepoMissingSkill(skill) && (
+        <p className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-600 dark:text-amber-400">
+          {t("mySkills.repo.repoMissingHint", { repo: repoFolderName(skill) })}
+        </p>
       )}
 
       {copyAgents.length > 0 && (

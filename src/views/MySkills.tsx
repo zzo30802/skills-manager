@@ -58,7 +58,6 @@ import { countHiddenSelected, hiddenSelectionTexts } from "../lib/selectionVisib
 import { buildSkillRows, renderedSkillIds, type SkillListRow } from "../lib/skillRows";
 import { channelsForSkills } from "../lib/skillChannels";
 import {
-  isMissingSkill,
   isRepoMissingSkill,
   isRepoSkill,
   repoFolderName,
@@ -1202,7 +1201,7 @@ export function MySkills() {
   const deleteLabel = (skill: ManagedSkill) =>
     !isRepoSkill(skill)
       ? t("common.delete")
-      : isMissingSkill(skill)
+      : isRepoMissingSkill(skill)
         ? t("mySkills.repo.removeRecord")
         : t("mySkills.repo.remove");
 
@@ -1245,14 +1244,11 @@ export function MySkills() {
   const statusBadge = (
     skill: ManagedSkill
   ): { label: string; className: string; title?: string } | null => {
-    if (isMissingSkill(skill)) {
-      const gone = isRepoMissingSkill(skill);
+    if (isRepoMissingSkill(skill)) {
       return {
-        label: t(gone ? "mySkills.repo.repoMissing" : "mySkills.repo.missing"),
+        label: t("mySkills.repo.repoMissing"),
         className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-        title: t(gone ? "mySkills.repo.repoMissingHint" : "mySkills.repo.missingHint", {
-          repo: repoFolderName(skill),
-        }),
+        title: t("mySkills.repo.repoMissingHint", { repo: repoFolderName(skill) }),
       };
     }
     const others = sameNamed.get(skill.id);
@@ -1624,7 +1620,7 @@ export function MySkills() {
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
                     isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
-                    isMissingSkill(skill) && "opacity-60"
+                    isRepoMissingSkill(skill) && "opacity-60"
                   )}
                   onClick={() =>
                     isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
@@ -1808,7 +1804,7 @@ export function MySkills() {
                 className={cn(
                   "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
                   isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
-                    isMissingSkill(skill) && "opacity-60"
+                    isRepoMissingSkill(skill) && "opacity-60"
                 )}
                 onClick={() =>
                   isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
@@ -2039,7 +2035,7 @@ export function MySkills() {
         message={
           skillToDelete && isRepoSkill(skillToDelete)
             ? t(
-                isMissingSkill(skillToDelete)
+                isRepoMissingSkill(skillToDelete)
                   ? "mySkills.repo.removeMissingConfirm"
                   : "mySkills.repo.removeConfirm",
                 { name: skillToDelete.name }

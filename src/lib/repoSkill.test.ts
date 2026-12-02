@@ -1,17 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isMissingSkill, repoFolderName, repoLabel, sameNamedSkills, shownSkills } from "./repoSkill";
+import { repoFolderName, repoLabel, sameNamedSkills, shownSkills } from "./repoSkill";
 import type { ManagedSkill } from "./tauri";
 
 const skill = (id: string, central_path: string, source_subpath: string | null = null) =>
   ({ id, central_path, source_subpath }) as ManagedSkill;
-
-describe("isMissingSkill", () => {
-  it("covers a skill off the branch and one whose whole clone is gone", () => {
-    expect(isMissingSkill({ status: "missing" })).toBe(true);
-    expect(isMissingSkill({ status: "repo_missing" })).toBe(true);
-    expect(isMissingSkill({ status: "ok" })).toBe(false);
-  });
-});
 
 describe("repoFolderName", () => {
   it("takes the skill's path inside the clone off its library path", () => {
