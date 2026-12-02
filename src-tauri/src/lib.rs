@@ -1028,6 +1028,7 @@ pub fn run() {
             commands::skills::list_library_repos,
             commands::skills::forget_library_repo,
             commands::skills::relink_library_repo,
+            commands::skills::list_hidden_repo_skills,
             commands::skills::list_ignored_repo_skills,
             commands::skills::unignore_repo_skill,
             commands::skills::install_local,

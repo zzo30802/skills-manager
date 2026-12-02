@@ -615,11 +615,24 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
     Ok(report)
 }
 
-/// Whether a commit that a name in the clone at `root` points to holds the
-/// skill at `subpath` (`None`: the clone's root): HEAD, a local branch, a
-/// remote-tracking branch or a tag. A stash does not count. An error means
-/// the answer is unknown, and the caller keeps the record.
-fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Error> {
+/// A name in a clone whose commit holds a skill.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRef {
+    /// `head` (a detached HEAD), `branch`, `remote` or `tag`.
+    pub kind: &'static str,
+    /// Short name: `dev`, `origin/feature`, `v1.0`; empty for `head`.
+    pub name: String,
+}
+
+/// The names in the clone at `root` whose commit holds the skill at `subpath`
+/// (`None`: the clone's root): a detached HEAD, local branches,
+/// remote-tracking branches and tags. A stash does not count. With
+/// `first_only`, stops at the first. An error means the answer is unknown.
+fn refs_holding_skill(
+    root: &Path,
+    subpath: Option<&str>,
+    first_only: bool,
+) -> Result<Vec<SkillRef>, git2::Error> {
     let repo = git2::Repository::open(root)?;
     let markers: Vec<PathBuf> = ["SKILL.md", "skill.md"]
         .iter()
@@ -639,12 +652,25 @@ fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Er
         }
         Ok(false)
     };
+    let mut found = Vec::new();
 
-    // HEAD may be detached on a commit no name points to.
+    // HEAD may be detached on a commit no name points to. On a branch, the
+    // branch itself is listed below.
     match repo.head() {
         Ok(head) => {
             if holds(head.peel_to_commit()?)? {
-                return Ok(true);
+                if first_only {
+                    return Ok(vec![SkillRef {
+                        kind: "head",
+                        name: String::new(),
+                    }]);
+                }
+                if repo.head_detached()? {
+                    found.push(SkillRef {
+                        kind: "head",
+                        name: String::new(),
+                    });
+                }
             }
         }
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => {}
@@ -657,12 +683,23 @@ fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Er
             continue;
         };
         seen.insert(name.to_string());
-        let counts = ["refs/heads/", "refs/remotes/", "refs/tags/"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix));
-        if !counts {
+        // `origin/HEAD` names a branch that is listed on its own.
+        if reference.kind() == Some(git2::ReferenceType::Symbolic) {
             continue;
         }
+        let kind = [
+            ("refs/heads/", "branch"),
+            ("refs/remotes/", "remote"),
+            ("refs/tags/", "tag"),
+        ]
+        .iter()
+        .find_map(|(prefix, kind)| {
+            name.strip_prefix(prefix)
+                .map(|short| (*kind, short.to_string()))
+        });
+        let Some((kind, short)) = kind else {
+            continue;
+        };
         let commit = match reference.peel_to_commit() {
             Ok(commit) => commit,
             // A tag on a tree or a blob names no commit.
@@ -670,8 +707,14 @@ fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Er
             Err(err) => return Err(err),
         };
         if holds(commit)? {
-            return Ok(true);
+            found.push(SkillRef { kind, name: short });
+            if first_only {
+                return Ok(found);
+            }
         }
+    }
+    if !found.is_empty() {
+        return Ok(found);
     }
     // libgit2 skips a loose ref it cannot parse instead of failing, so a
     // damaged branch would read as a deleted one. Every ref file must have
@@ -695,7 +738,59 @@ fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Er
             )));
         }
     }
-    Ok(false)
+    Ok(found)
+}
+
+/// Whether any name in the clone still holds the skill; see
+/// [`refs_holding_skill`].
+fn skill_on_any_ref(root: &Path, subpath: Option<&str>) -> Result<bool, git2::Error> {
+    Ok(!refs_holding_skill(root, subpath, true)?.is_empty())
+}
+
+/// A Git project skill hidden because the checked-out branch does not have
+/// it, with the names that do.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HiddenRepoSkill {
+    pub id: String,
+    pub name: String,
+    /// The clone, relative to the skills directory.
+    pub repo: String,
+    /// The skill's folder, relative to the clone.
+    pub path: String,
+    pub refs: Vec<SkillRef>,
+    /// Why the names could not be read, when they could not.
+    pub error: Option<String>,
+}
+
+/// Every Git project skill whose folder is off the checked-out branch of a
+/// clone that is still in the library. Read-only.
+pub fn list_hidden(store: &SkillStore) -> Result<Vec<HiddenRepoSkill>> {
+    let library = central_repo::skills_dir();
+    let mut out = Vec::new();
+    for record in store.get_all_skills()? {
+        if record.source_type != SOURCE_TYPE_REPO || record.status != STATUS_MISSING {
+            continue;
+        }
+        let dir = Path::new(&record.central_path);
+        let Some(root) = enclosing_repo_root(dir, &library) else {
+            continue;
+        };
+        let path = rel_string(dir, &root).unwrap_or_default();
+        let (refs, error) = match refs_holding_skill(&root, Some(&path), false) {
+            Ok(refs) => (refs, None),
+            Err(err) => (Vec::new(), Some(err.message().to_string())),
+        };
+        out.push(HiddenRepoSkill {
+            id: record.id,
+            name: record.name,
+            repo: rel_string(&root, &library).unwrap_or_default(),
+            path,
+            refs,
+            error,
+        });
+    }
+    out.sort_by(|a, b| (&a.repo, &a.path).cmp(&(&b.repo, &b.path)));
+    Ok(out)
 }
 
 /// Where a skill can be deployed as a link: its recorded agent targets and
@@ -912,6 +1007,8 @@ fn remember_repos(found: &[RepoInfo]) -> Result<()> {
 pub struct LibraryRepo {
     /// Relative to the skills directory.
     pub rel_path: String,
+    /// Absolute: the skills of this clone are the ones whose folder is in it.
+    pub root: String,
     pub origin_url: Option<String>,
     pub branch: Option<String>,
     /// Not on disk (any more): moved, renamed or deleted.
@@ -957,6 +1054,7 @@ pub fn list_repos() -> Vec<LibraryRepo> {
             };
             LibraryRepo {
                 rel_path: r.rel_path.clone(),
+                root: root.join(&r.rel_path).to_string_lossy().to_string(),
                 origin_url: r.origin_url.clone(),
                 branch: r.branch.clone(),
                 missing,
@@ -1755,6 +1853,7 @@ mod tests {
             vec![LibraryRepo {
                 rel_path: "skills-ios".to_string(),
                 origin_url: Some("https://github.com/me/skills-ios.git".to_string()),
+                root: ios.to_string_lossy().to_string(),
                 branch: Some("main".to_string()),
                 missing: false,
                 relink_candidates: Vec::new(),
@@ -2384,6 +2483,113 @@ mod tests {
         assert!(list_ignored().is_empty());
         lib.relaunch();
         assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+    }
+
+    #[test]
+    fn hidden_skills_are_listed_with_the_branches_and_tags_that_have_them() {
+        let lib = Library::new();
+        let (ios, _skill, id) = skill_only_on_dev(&lib);
+        let repo = git2::Repository::open(&ios).unwrap();
+        let dev = repo
+            .find_branch("dev", git2::BranchType::Local)
+            .unwrap()
+            .get()
+            .peel_to_commit()
+            .unwrap();
+        repo.reference("refs/remotes/origin/feature", dev.id(), false, "test")
+            .unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/feature",
+            false,
+            "test",
+        )
+        .unwrap();
+        repo.tag_lightweight("v1.0", dev.as_object(), false)
+            .unwrap();
+        // A skill that is on disk is not listed.
+        let shown = ios.join("shown");
+        write_skill(&shown, "shown");
+        commit_all(&ios, "add shown");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        let hidden = list_hidden(&lib.store).unwrap();
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].id, id);
+        assert_eq!(
+            (hidden[0].repo.as_str(), hidden[0].path.as_str()),
+            ("skills-ios", "new-skill")
+        );
+        assert_eq!(hidden[0].error, None);
+        let mut refs: Vec<(&str, &str)> = hidden[0]
+            .refs
+            .iter()
+            .map(|r| (r.kind, r.name.as_str()))
+            .collect();
+        refs.sort();
+        assert_eq!(
+            refs,
+            vec![
+                ("branch", "dev"),
+                ("remote", "origin/feature"),
+                ("tag", "v1.0")
+            ],
+            "origin/HEAD is not listed twice"
+        );
+
+        // A detached HEAD that has it is named as such.
+        repo.set_head_detached(dev.id()).unwrap();
+        for name in [
+            "refs/heads/dev",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/feature",
+            "refs/tags/v1.0",
+        ] {
+            repo.find_reference(name).unwrap().delete().unwrap();
+        }
+        let hidden = list_hidden(&lib.store).unwrap();
+        assert_eq!(
+            hidden[0].refs,
+            vec![SkillRef {
+                kind: "head",
+                name: String::new()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_hidden_skill_on_the_checked_out_branch_is_named_by_the_branch_only() {
+        let lib = Library::new();
+        // Deleted from disk, not yet committed: main still has it.
+        let (_ios, skill, _id) = recorded_repo_skill(&lib);
+        fs::remove_dir_all(&skill).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let hidden = list_hidden(&lib.store).unwrap();
+        assert_eq!(
+            hidden[0].refs,
+            vec![SkillRef {
+                kind: "branch",
+                name: "main".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_hidden_skill_whose_branches_cannot_be_read_says_so() {
+        let lib = Library::new();
+        let (ios, _skill, _id) = skill_only_on_dev(&lib);
+        fs::write(ios.join(".git/refs/heads/dev"), "not a commit id\n").unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let hidden = list_hidden(&lib.store).unwrap();
+        assert!(hidden[0].refs.is_empty());
+        assert!(
+            hidden[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("refs/heads/dev"),
+            "{hidden:?}"
+        );
     }
 
     #[test]

@@ -323,6 +323,8 @@ export interface RepoSyncReport {
 export interface LibraryRepo {
   /** Relative to the library's skills folder. */
   rel_path: string;
+  /** Absolute: its skills are the ones whose folder is inside it. */
+  root: string;
   origin_url: string | null;
   branch: string | null;
   /** Last seen, no longer on disk. */
@@ -330,6 +332,28 @@ export interface LibraryRepo {
   /** For a missing clone: clones in the library that are the same repository. */
   relink_candidates: string[];
 }
+
+/** A name in a clone whose commit holds a skill. */
+export interface SkillRef {
+  kind: "head" | "branch" | "remote" | "tag";
+  /** `dev`, `origin/feature`, `v1.0`; empty for a detached HEAD. */
+  name: string;
+}
+
+/** A Git project skill the checked-out branch of its clone does not have. */
+export interface HiddenRepoSkill {
+  id: string;
+  name: string;
+  /** The clone, relative to the library's skills folder. */
+  repo: string;
+  /** The skill's folder, relative to the clone. */
+  path: string;
+  refs: SkillRef[];
+  /** Why the branches could not be read, when they could not. */
+  error: string | null;
+}
+
+export const listHiddenRepoSkills = () => invoke<HiddenRepoSkill[]>("list_hidden_repo_skills");
 
 export interface RelinkReport {
   /** Skill records moved to the new location. */

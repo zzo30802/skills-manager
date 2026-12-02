@@ -975,6 +975,19 @@ pub async fn forget_library_repo(
         .await?
 }
 
+/// Git project skills hidden because the checked-out branch of their clone
+/// does not have them, with the branches and tags that do.
+#[tauri::command]
+pub async fn list_hidden_repo_skills(
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<Vec<repo_library::HiddenRepoSkill>, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_library::list_hidden(&store).map_err(AppError::db)
+    })
+    .await?
+}
+
 /// Reconnect a missing clone to the folder in the library it moved to.
 #[tauri::command]
 pub async fn relink_library_repo(
