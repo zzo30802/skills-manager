@@ -3665,9 +3665,25 @@ mod project_plan_tests {
         fs::symlink_metadata(path).unwrap().file_type().is_symlink()
     }
 
+    /// Turn off every agent but `keep`. A preset deploys to every installed
+    /// agent, and an agent folder in the HOME the tests run under (a dev home
+    /// with `.cursor`, say) counts as installed: without this a preset test
+    /// would write into it.
+    fn only_agents(fx: &Fixture, keep: &[&str]) {
+        let disabled: Vec<String> = tool_adapters::all_tool_adapters(&fx.store)
+            .into_iter()
+            .map(|adapter| adapter.key)
+            .filter(|key| !keep.contains(&key.as_str()))
+            .collect();
+        fx.store
+            .set_setting("disabled_tools", &serde_json::to_string(&disabled).unwrap())
+            .unwrap();
+    }
+
     /// With "copy" set: a Git project skill and a plain library skill.
     fn copy_setting_fixture() -> (Fixture, SkillRecord, SkillRecord, PathBuf) {
         let fx = fixture(&["claude_code"]);
+        only_agents(&fx, &["claude_code"]);
         fx.store.set_setting("sync_mode", "copy").unwrap();
         let repo_skill = repo_library_skill(&fx);
         let plain = library_skill(&fx, "s-plain", "plain", "# Plain");
@@ -3724,6 +3740,7 @@ mod project_plan_tests {
             serde_json::from_str(&fx.store.get_setting("custom_tool_paths").unwrap().unwrap()).unwrap();
         paths.insert("cursor".into(), serde_json::Value::String(batch.to_string_lossy().to_string()));
         fx.store.set_setting("custom_tool_paths", &serde_json::Value::Object(paths).to_string()).unwrap();
+        only_agents(&fx, &["claude_code", "cursor"]);
         crate::core::scenario_service::apply_skills_to_tools(
             &fx.store,
             &ids(&[&repo_skill, &plain]),
@@ -3765,6 +3782,49 @@ mod project_plan_tests {
         fs::copy(Path::new(&repo_skill.central_path).join("SKILL.md"), copy.join("SKILL.md")).unwrap();
         update_project_skill_from_center_internal(&fx.store, &fx.project_id, "demo", "claude_code").unwrap();
         assert!(is_link(&copy));
+    }
+
+    /// A preset holding a Git project skill that is off the checked-out
+    /// branch still applies: the others are deployed, and the hidden skill's
+    /// link stays for when its branch is back.
+    #[cfg(unix)]
+    #[test]
+    fn a_preset_with_a_skill_off_the_branch_applies_and_keeps_its_link() {
+        let fx = fixture(&["claude_code"]);
+        only_agents(&fx, &["claude_code"]);
+        let global = fx._tmp.path().join("global/claude_code");
+        fs::create_dir_all(&global).unwrap();
+        let repo_skill = repo_library_skill(&fx);
+        let plain = library_skill(&fx, "s-plain", "plain", "# Plain");
+        let scenario = crate::core::skill_store::ScenarioRecord {
+            id: "p1".to_string(),
+            name: "iOS".to_string(),
+            description: None,
+            icon: None,
+            sort_order: 0,
+            created_at: 1,
+            updated_at: 1,
+        };
+        fx.store.insert_scenario(&scenario).unwrap();
+        fx.store.add_skill_to_scenario("p1", &repo_skill.id).unwrap();
+        crate::core::scenario_service::apply_scenario_to_default(&fx.store, "p1").unwrap();
+        let link = global.join("demo");
+        assert!(is_link(&link));
+
+        // Its branch is checked out away; the preset gains a skill and is applied again.
+        let aside = fx._tmp.path().join("aside");
+        fs::rename(&repo_skill.central_path, &aside).unwrap();
+        let mut hidden = repo_skill.clone();
+        hidden.status = crate::core::repo_library::STATUS_MISSING.to_string();
+        fx.store.upsert_skill(&hidden).unwrap();
+        fx.store.add_skill_to_scenario("p1", &plain.id).unwrap();
+        let refusals = crate::core::scenario_service::apply_scenario_to_default(&fx.store, "p1").unwrap();
+        assert!(refusals.is_empty(), "{refusals:?}");
+        assert!(global.join("plain").is_dir());
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&repo_skill.central_path), "kept");
+
+        fs::rename(&aside, &repo_skill.central_path).unwrap();
+        assert!(link.join("SKILL.md").is_file(), "works again with the branch back");
     }
 
     #[cfg(unix)]

@@ -17,6 +17,33 @@ export const isRepoSkill = (skill: Pick<ManagedSkill, "source_type">) =>
 export const isMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
   skill.status === "missing" || skill.status === "repo_missing";
 
+/** Off the checked-out branch of its clone: hidden until that branch is back. */
+export const isOffBranchSkill = (skill: Pick<ManagedSkill, "status">) => skill.status === "missing";
+
+/** Its whole clone is gone from the library: shown, to relink or forget it. */
+export const isRepoMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
+  skill.status === "repo_missing";
+
+/**
+ * The skills the app shows: every one but those off the checked-out branch
+ * of their clone, which Settings → Git projects lists instead.
+ */
+export const shownSkills = <T extends Pick<ManagedSkill, "status">>(skills: T[]): T[] =>
+  skills.filter((skill) => !isOffBranchSkill(skill));
+
+/**
+ * Where a Git project skill comes from: `skills-ios · main`. A detached HEAD
+ * reads `detached`; a clone gone from the library has no branch to show.
+ */
+export function repoLabel(
+  skill: Pick<ManagedSkill, "central_path" | "source_subpath" | "source_branch" | "status">,
+  detached: string
+): string {
+  const repo = repoFolderName(skill);
+  if (isRepoMissingSkill(skill)) return repo;
+  return `${repo} · ${skill.source_branch ?? detached}`;
+}
+
 const lastSegment = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
 
 /**

@@ -511,7 +511,9 @@
       "removeRecord": "移除记录",
       "removeConfirm": "要从 Skills Manager 移除「{{name}}」吗？它在各 Agent 和项目的部署以及记录会被移除。git 仓库里的文件不会删除，之后可以在「设置 → Git 项目」重新加回。",
       "removeMissingConfirm": "要移除「{{name}}」的记录吗？它的文件夹已不在磁盘上，Preset 和标签也会一并移除。",
-      "batchNote": "其中 {{count}} 个 Git 项目 Skill 只会移除记录和部署，文件会保留在 git 仓库中。"
+      "batchNote": "其中 {{count}} 个 Git 项目 Skill 只会移除记录和部署，文件会保留在 git 仓库中。",
+      "repoMissing": "repo 丢失",
+      "repoMissingHint": "它所在的 git repo {{repo}} 已不在中央仓库里（被删除、改名或移走）。Preset 和标签都还保留着。请到“设置 → Git 项目”重新链接或忘记这个 repo。"
     }
   },
   "install": {

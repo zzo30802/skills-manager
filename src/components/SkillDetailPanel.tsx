@@ -51,7 +51,7 @@ import { SegmentedTabs, type SegmentedTab } from "./SegmentedTabs";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
-import { isMissingSkill, isRepoSkill, repoFolderName } from "../lib/repoSkill";
+import { isMissingSkill, isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 import { ToggleSwitch } from "./ToggleSwitch";
 
@@ -468,7 +468,7 @@ function SkillDetailPanelContent({
   }
 
   const sourceType = isRepoSkill(skill)
-    ? `${t("mySkills.sourceFilter.repo")} · ${repoFolderName(skill)}`
+    ? repoLabel(skill, t("settings.repos.detached"))
     : sourceTypeLabel(skill.source_type);
   const sourceShort = shortSourceRef(skill.source_ref);
 
@@ -671,7 +671,9 @@ function SourceDetails({
       {isRepoSkill(skill) && (
         isMissingSkill(skill) ? (
           <p className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-600 dark:text-amber-400">
-            {t("mySkills.repo.missingHint", { repo: repoFolderName(skill) })}
+            {t(isRepoMissingSkill(skill) ? "mySkills.repo.repoMissingHint" : "mySkills.repo.missingHint", {
+              repo: repoFolderName(skill),
+            })}
           </p>
         ) : (
           <p className="text-muted">

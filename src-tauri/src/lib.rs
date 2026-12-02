@@ -147,7 +147,14 @@ struct TrayMenuData {
 }
 
 fn collect_tray_menu_data(store: &core::skill_store::SkillStore) -> TrayMenuData {
-    let all_skills = store.get_all_skills().unwrap_or_default();
+    // A Git project skill off the checked-out branch is hidden everywhere.
+    let all_skills: Vec<_> = store
+        .get_all_skills()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.status != core::repo_library::STATUS_MISSING)
+        .collect();
+    let shown: HashSet<&str> = all_skills.iter().map(|s| s.id.as_str()).collect();
     let total_skills = all_skills.len();
     let update_count = all_skills
         .iter()
@@ -173,9 +180,12 @@ fn collect_tray_menu_data(store: &core::skill_store::SkillStore) -> TrayMenuData
     let scenarios = store.get_all_scenarios().unwrap_or_default();
     let mut presets = Vec::with_capacity(scenarios.len());
     for scenario in scenarios {
-        let skill_ids = store
+        let skill_ids: Vec<String> = store
             .get_skill_ids_for_scenario(&scenario.id)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| shown.contains(id.as_str()))
+            .collect();
         let skill_count = skill_ids.len();
         let total_pairs = skill_count * coding_agent_count;
         let mut synced_pairs = 0usize;
@@ -1162,4 +1172,58 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    use crate::core::skill_store::{ScenarioRecord, SkillRecord, SkillStore};
+
+    fn skill(id: &str, status: &str) -> SkillRecord {
+        SkillRecord {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: None,
+            source_type: "repo".to_string(),
+            source_ref: None,
+            source_ref_resolved: None,
+            source_subpath: None,
+            source_branch: None,
+            source_revision: None,
+            remote_revision: None,
+            central_path: format!("/tmp/{id}"),
+            content_hash: None,
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+            status: status.to_string(),
+            update_status: "local_only".to_string(),
+            last_checked_at: None,
+            last_check_error: None,
+        }
+    }
+
+    #[test]
+    fn the_tray_does_not_count_a_skill_off_the_checked_out_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+        store
+            .insert_scenario(&ScenarioRecord {
+                id: "p1".to_string(),
+                name: "iOS".to_string(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        for record in [skill("shown", "ok"), skill("hidden", "missing")] {
+            store.insert_skill(&record).unwrap();
+            store.add_skill_to_scenario("p1", &record.id).unwrap();
+        }
+        let data = collect_tray_menu_data(&store);
+        assert_eq!(data.total_skills, 1);
+        assert_eq!(data.presets[0].skill_count, 1);
+    }
 }

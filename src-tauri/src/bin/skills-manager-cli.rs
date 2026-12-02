@@ -501,6 +501,11 @@ struct SkillSummary {
     tags: Vec<String>,
     source_type: String,
     source_ref: Option<String>,
+    /// Only when not `ok`: `missing` for a Git project skill off the checked-
+    /// out branch of its clone (hidden in the app), `repo_missing` when the
+    /// clone left the library. The CLI lists them all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
     preset_ids: Vec<String>,
     presets: Vec<String>,
     deployed_to: Vec<String>,
@@ -1129,6 +1134,7 @@ fn list_skills(store: &SkillStore) -> anyhow::Result<Vec<SkillSummary>> {
             tags: tags_map.get(&skill.id).cloned().unwrap_or_default(),
             source_type: skill.source_type.clone(),
             source_ref: skill.source_ref.clone(),
+            status: (skill.status != "ok").then(|| skill.status.clone()),
             preset_ids,
             presets: preset_names,
             deployed_to,
@@ -4258,6 +4264,39 @@ mod tests {
 
     /// One library skill `demo` and one custom agent `test_agent` deploying to
     /// `<tmp>/agent-skills`, with `sync_mode` set to `mode`.
+    #[test]
+    fn list_marks_a_git_project_skill_off_the_branch_and_still_lists_it() {
+        let tmp = tempdir().unwrap();
+        let (store, _target_root) = sync_mode_fixture(tmp.path(), "symlink");
+        let mut hidden = store.get_skill_by_id("skill-demo").unwrap().unwrap();
+        hidden.id = "skill-hidden".to_string();
+        hidden.name = "hidden".to_string();
+        hidden.central_path = tmp
+            .path()
+            .join("central/hidden")
+            .to_string_lossy()
+            .to_string();
+        hidden.source_type = "repo".to_string();
+        hidden.status = "missing".to_string();
+        store.insert_skill(&hidden).unwrap();
+
+        let items = list_skills(&store).unwrap();
+        let status = |id: &str| items.iter().find(|i| i.id == id).unwrap().status.clone();
+        assert_eq!(status("skill-hidden").as_deref(), Some("missing"));
+        assert_eq!(status("skill-demo"), None);
+        let json = serde_json::to_value(&items).unwrap();
+        let demo = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "skill-demo")
+            .unwrap();
+        assert!(
+            demo.get("status").is_none(),
+            "unchanged output for a normal skill"
+        );
+    }
+
     fn sync_mode_fixture(tmp: &Path, mode: &str) -> (SkillStore, PathBuf) {
         let store = SkillStore::new(&tmp.join("skills.db")).unwrap();
         let source = tmp.join("central/demo");

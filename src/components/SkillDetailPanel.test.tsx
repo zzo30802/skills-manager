@@ -267,3 +267,25 @@ describe("SkillDetailPanel source loading", () => {
     expect(document.body.textContent).not.toContain("mySkills.detail.fileNotFound");
   });
 });
+
+describe("SkillDetailPanel for a Git project skill", () => {
+  const repoSkill: ManagedSkill = {
+    ...skill,
+    source_type: "repo",
+    central_path: "/lib/skills/skills-ios/review",
+    source_subpath: "review",
+    source_branch: "dev",
+  };
+
+  it("names its clone and the checked-out branch", async () => {
+    await render(true, repoSkill);
+    expect(document.body.textContent).toContain("skills-ios · dev");
+    expect(document.body.textContent).toContain('mySkills.repo.managedByGit{"repo":"skills-ios"}');
+  });
+
+  it("points a skill whose clone left the library to Settings", async () => {
+    await render(true, { ...repoSkill, status: "repo_missing" });
+    expect(document.body.textContent).toContain('mySkills.repo.repoMissingHint{"repo":"skills-ios"}');
+    expect(document.body.textContent).not.toContain("skills-ios · dev");
+  });
+});

@@ -511,7 +511,9 @@
       "removeRecord": "Remove record",
       "removeConfirm": "Remove \"{{name}}\" from Skills Manager? Its deployments to agents and projects and its record are removed. The files in the git repository are not deleted; you can list it again under Settings → Git projects.",
       "removeMissingConfirm": "Remove the record of \"{{name}}\"? Its folder is no longer on disk, and its presets and tags are dropped with the record.",
-      "batchNote": "For the {{count}} Git project skill(s) among them, only the records and deployments are removed; their files stay in the git repository."
+      "batchNote": "For the {{count}} Git project skill(s) among them, only the records and deployments are removed; their files stay in the git repository.",
+      "repoMissing": "Repo missing",
+      "repoMissingHint": "Its git repository {{repo}} is no longer in the library (deleted, renamed or moved). Its presets and tags are kept. Relink or forget the repository in Settings → Git projects."
     }
   },
   "install": {

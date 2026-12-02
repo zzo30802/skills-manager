@@ -3,6 +3,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, ty
 import { listen } from "@tauri-apps/api/event";
 import type { AppUpdateInfo, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
 import * as api from "../lib/tauri";
+import { shownSkills } from "../lib/repoSkill";
 import i18n from "../i18n";
 import { applyTextSize } from "../lib/textScale";
 import { toast } from "sonner";
@@ -56,6 +57,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   });
   const [tools, setTools] = useState<ToolInfo[]>([]);
+  // Always set through `shownSkills`: a Git project skill off the checked-out
+  // branch of its clone is hidden everywhere (Settings → Git projects lists it).
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,7 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshManagedSkills = useCallback(async () => {
     try {
       const skills = await api.getManagedSkills();
-      setManagedSkills(skills);
+      setManagedSkills(shownSkills(skills));
       setAppError(null);
     } catch (e) {
       console.error("Failed to load managed skills:", e);
@@ -407,7 +410,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
           }
 
-          setManagedSkills(skills);
+          setManagedSkills(shownSkills(skills));
           notifyUpdatableSkills(skills);
           api.setSettings("auto_update_last_run_at", new Date().toISOString())
             .catch(() => {});
@@ -430,7 +433,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const unlistenPromise = listen("skills-auto-updated", async () => {
       try {
         const skills = await api.getManagedSkills();
-        setManagedSkills(skills);
+        setManagedSkills(shownSkills(skills));
         notifyUpdatableSkills(skills);
       } catch (error) {
         console.error("Failed to refresh after skills-auto-updated:", error);

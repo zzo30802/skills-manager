@@ -57,7 +57,14 @@ import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { countHiddenSelected, hiddenSelectionTexts } from "../lib/selectionVisibility";
 import { buildSkillRows, renderedSkillIds, type SkillListRow } from "../lib/skillRows";
 import { channelsForSkills } from "../lib/skillChannels";
-import { isMissingSkill, isRepoSkill, repoFolderName, sameNamedSkills } from "../lib/repoSkill";
+import {
+  isMissingSkill,
+  isRepoMissingSkill,
+  isRepoSkill,
+  repoFolderName,
+  repoLabel,
+  sameNamedSkills,
+} from "../lib/repoSkill";
 import { ChannelPills } from "../components/ChannelPills";
 import { SourcePicker } from "../components/SourcePicker";
 import { TagFilterPills } from "../components/TagFilterPills";
@@ -1189,7 +1196,7 @@ export function MySkills() {
 
   const sourceTypeLabel = (skill: ManagedSkill) =>
     isRepoSkill(skill)
-      ? `${t("mySkills.sourceFilter.repo")} · ${repoFolderName(skill)}`
+      ? repoLabel(skill, t("settings.repos.detached"))
       : skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
 
   const deleteLabel = (skill: ManagedSkill) =>
@@ -1239,10 +1246,13 @@ export function MySkills() {
     skill: ManagedSkill
   ): { label: string; className: string; title?: string } | null => {
     if (isMissingSkill(skill)) {
+      const gone = isRepoMissingSkill(skill);
       return {
-        label: t("mySkills.repo.missing"),
+        label: t(gone ? "mySkills.repo.repoMissing" : "mySkills.repo.missing"),
         className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-        title: t("mySkills.repo.missingHint", { repo: repoFolderName(skill) }),
+        title: t(gone ? "mySkills.repo.repoMissingHint" : "mySkills.repo.missingHint", {
+          repo: repoFolderName(skill),
+        }),
       };
     }
     const others = sameNamed.get(skill.id);

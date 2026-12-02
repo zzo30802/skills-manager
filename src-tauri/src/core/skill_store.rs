@@ -915,10 +915,14 @@ impl SkillStore {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
+    /// Skills in the preset that are shown: a Git project skill off the
+    /// checked-out branch (`missing`) stays a member but is not counted.
     pub fn count_skills_for_scenario(&self, scenario_id: &str) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM scenario_skills WHERE scenario_id = ?1",
+            "SELECT COUNT(*) FROM scenario_skills ss
+             INNER JOIN skills s ON s.id = ss.skill_id
+             WHERE ss.scenario_id = ?1 AND s.status != 'missing'",
             params![scenario_id],
             |row| row.get(0),
         )?;
@@ -1485,6 +1489,34 @@ mod scenario_membership_tests {
             last_checked_at: None,
             last_check_error: None,
         }
+    }
+
+    #[test]
+    fn a_preset_count_leaves_out_a_skill_off_the_checked_out_branch() {
+        let tmp = tempdir().unwrap();
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+        store
+            .insert_scenario(&ScenarioRecord {
+                id: "p1".to_string(),
+                name: "iOS".to_string(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        let mut hidden = sample_skill("hidden");
+        hidden.status = "missing".to_string();
+        let mut gone = sample_skill("gone");
+        gone.status = "repo_missing".to_string();
+        for skill in [sample_skill("shown"), hidden, gone] {
+            store.insert_skill(&skill).unwrap();
+            store.add_skill_to_scenario("p1", &skill.id).unwrap();
+        }
+        // Still a member, so it comes back with the branch.
+        assert_eq!(store.get_skill_ids_for_scenario("p1").unwrap().len(), 3);
+        assert_eq!(store.count_skills_for_scenario("p1").unwrap(), 2);
     }
 
     fn membership(scenario_id: &str, skill_id: &str) -> ScenarioSkillMetaFile {
