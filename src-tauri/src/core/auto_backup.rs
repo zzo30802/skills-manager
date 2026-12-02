@@ -24,6 +24,11 @@ use super::repo_lock::RepoLock;
 use super::skill_store::SkillStore;
 use super::sync_metadata;
 
+/// Whether the app offers the backup feature at all. Off in this fork: skills
+/// are versioned in their own clones. The app hides the feature (see
+/// `BACKUP_ENABLED` in `src/lib/features.ts`) and nothing here runs on its own.
+pub const BACKUP_AVAILABLE: bool = false;
+
 /// Off-switch setting. Anything except an explicit "off"-ish value means on.
 const SETTING_ENABLED: &str = "backup_auto_enabled";
 /// Last auto-backup failure, kept until a successful push (auto or manual)
@@ -93,6 +98,9 @@ pub(crate) enum Outcome {
 }
 
 pub fn start<R: Runtime>(app: AppHandle<R>, store: Arc<SkillStore>) {
+    if !BACKUP_AVAILABLE {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(INITIAL_DELAY).await;
         // Startup round: push whatever the exit-time commit captured. Backdate
@@ -198,6 +206,13 @@ fn handle_outcome<R: Runtime>(app: &AppHandle<R>, store: &SkillStore, outcome: O
 }
 
 pub(crate) fn run_round_blocking(store: &SkillStore) -> Outcome {
+    if !BACKUP_AVAILABLE {
+        return Outcome::Skipped("backup is not available");
+    }
+    run_round(store)
+}
+
+fn run_round(store: &SkillStore) -> Outcome {
     if !is_enabled(store) {
         return Outcome::Skipped("disabled");
     }
@@ -337,6 +352,12 @@ pub(crate) fn run_round_blocking(store: &SkillStore) -> Outcome {
 /// nothing is lost between sessions. Never touches the network — the next
 /// startup round pushes — and never blocks quitting (fail-fast lock).
 pub fn commit_on_exit(store: &SkillStore) {
+    if BACKUP_AVAILABLE {
+        commit_outstanding(store);
+    }
+}
+
+fn commit_outstanding(store: &SkillStore) {
     if !is_enabled(store) {
         return;
     }
@@ -474,7 +495,7 @@ mod tests {
         std::fs::create_dir_all(env.skills_dir.join("skill-a")).unwrap();
         std::fs::write(env.skills_dir.join("skill-a/SKILL.md"), "content").unwrap();
 
-        let outcome = run_round_blocking(&env.store);
+        let outcome = run_round(&env.store);
         assert_eq!(outcome, Outcome::BackedUp);
 
         // The change reached the remote…
@@ -489,7 +510,7 @@ mod tests {
         assert_eq!(git_out(&env.skills_dir, &["tag", "--list", "sm-v-*"]), "");
 
         // A second round with nothing new is a no-op.
-        assert_eq!(run_round_blocking(&env.store), Outcome::UpToDate);
+        assert_eq!(run_round(&env.store), Outcome::UpToDate);
     }
 
     /// Git for Windows defaults to `core.autocrlf=true`, so a checkout writes the
@@ -501,7 +522,7 @@ mod tests {
     fn line_ending_only_changes_do_not_fail_the_round() {
         let env = test_env();
         // First round puts the metadata files under version control.
-        assert_eq!(run_round_blocking(&env.store), Outcome::BackedUp);
+        assert_eq!(run_round(&env.store), Outcome::BackedUp);
 
         // Check the tree out again the way Git for Windows would.
         git(&env.skills_dir, &["config", "core.autocrlf", "true"]);
@@ -513,7 +534,7 @@ mod tests {
             "metadata is checked out in CRLF"
         );
 
-        assert_eq!(run_round_blocking(&env.store), Outcome::UpToDate);
+        assert_eq!(run_round(&env.store), Outcome::UpToDate);
         assert_eq!(env.store.get_setting(SETTING_LAST_ERROR).unwrap(), None);
     }
 
@@ -530,7 +551,7 @@ mod tests {
             eprintln!("skipping: this git cannot migrate to reftable");
             return;
         }
-        match run_round_blocking(&env.store) {
+        match run_round(&env.store) {
             Outcome::Failed(msg) => assert!(msg.contains("reftable"), "{msg}"),
             other => panic!("expected a visible failure, got {other:?}"),
         }
@@ -563,7 +584,7 @@ mod tests {
 
         std::fs::write(env.skills_dir.join("local.md"), "a").unwrap();
 
-        let outcome = run_round_blocking(&env.store);
+        let outcome = run_round(&env.store);
         assert_eq!(outcome, Outcome::RemoteAhead);
         // The local change was still committed (protected locally)…
         assert!(!git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
@@ -591,7 +612,7 @@ mod tests {
 
         // No manual fetch here — the round discovers the remote change itself.
         std::fs::write(env.skills_dir.join("local.md"), "a").unwrap();
-        let outcome = run_round_blocking(&env.store);
+        let outcome = run_round(&env.store);
         assert_eq!(outcome, Outcome::BackedUp);
 
         // Both sides' changes are present locally and on the remote.
@@ -665,7 +686,7 @@ mod tests {
         git_backup::commit_all_unlocked(&other, "touch pending skill").unwrap();
         git(&other, &["push", "origin", "main"]);
         std::fs::write(env.skills_dir.join("local.md"), "a").unwrap();
-        let outcome = run_round_blocking(&env.store);
+        let outcome = run_round(&env.store);
         assert_eq!(outcome, Outcome::PausedOnConflict);
         // Local version untouched, remote not merged.
         assert_eq!(
@@ -676,7 +697,7 @@ mod tests {
         // Once the conflict is resolved (projection cleared), the same
         // remote state merges automatically again.
         env.store.replace_pending_conflicts(&[]).unwrap();
-        let outcome = run_round_blocking(&env.store);
+        let outcome = run_round(&env.store);
         assert_eq!(outcome, Outcome::BackedUp);
         assert_eq!(
             std::fs::read_to_string(env.skills_dir.join("alpha/SKILL.md")).unwrap(),
@@ -689,7 +710,7 @@ mod tests {
         let env = test_env();
         env.store.set_setting(SETTING_ENABLED, "off").unwrap();
         std::fs::write(env.skills_dir.join("x.md"), "x").unwrap();
-        assert_eq!(run_round_blocking(&env.store), Outcome::Skipped("disabled"));
+        assert_eq!(run_round(&env.store), Outcome::Skipped("disabled"));
         assert!(git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
     }
 
@@ -700,19 +721,19 @@ mod tests {
         std::fs::create_dir_all(env.skills_dir.join("skills-ios/review")).unwrap();
         std::fs::write(env.skills_dir.join("skills-ios/review/SKILL.md"), "mine").unwrap();
         assert_eq!(
-            run_round_blocking(&env.store),
+            run_round(&env.store),
             Outcome::Skipped("library holds git clones")
         );
         assert!(git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
     }
 
     #[test]
-    fn commit_on_exit_commits_locally_without_pushing() {
+    fn the_exit_save_commits_locally_without_pushing() {
         let env = test_env();
         let remote_before = git_out(&env.remote, &["rev-parse", "main"]);
         std::fs::write(env.skills_dir.join("late-edit.md"), "bye").unwrap();
 
-        commit_on_exit(&env.store);
+        commit_outstanding(&env.store);
 
         assert!(!git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
         assert_eq!(
@@ -721,5 +742,17 @@ mod tests {
         );
         // Exit-time save is local only; the push belongs to the next launch.
         assert_eq!(git_out(&env.remote, &["rev-parse", "main"]), remote_before);
+    }
+
+    #[test]
+    fn nothing_is_backed_up_while_the_feature_is_off() {
+        let env = test_env();
+        std::fs::write(env.skills_dir.join("edit.md"), "x").unwrap();
+        assert_eq!(
+            run_round_blocking(&env.store),
+            Outcome::Skipped("backup is not available")
+        );
+        commit_on_exit(&env.store);
+        assert!(git_backup::has_uncommitted_changes(&env.skills_dir).unwrap());
     }
 }
