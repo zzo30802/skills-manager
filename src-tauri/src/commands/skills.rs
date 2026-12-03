@@ -963,6 +963,13 @@ pub async fn list_library_repos() -> Result<Vec<repo_library::LibraryRepo>, AppE
     tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_repos())).await?
 }
 
+/// Git status of every clone in the library, without fetching.
+#[tauri::command]
+pub async fn list_library_repo_status()
+-> Result<Vec<crate::core::repo_status::RepoStatus>, AppError> {
+    tauri::async_runtime::spawn_blocking(|| Ok(crate::core::repo_status::list_status())).await?
+}
+
 /// Forget a missing clone: its skills' records and links go with it.
 /// Returns how many records were cleared.
 #[tauri::command]

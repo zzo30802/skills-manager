@@ -372,6 +372,31 @@ export const rescanLibraryRepos = () => invoke<RepoSyncReport>("rescan_library_r
 
 export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos");
 
+/** One clone's git status, without fetching: `behind` is as of the last fetch. */
+export interface LibraryRepoStatus {
+  rel_path: string;
+  /** null on a detached HEAD. */
+  branch: string | null;
+  has_commits: boolean;
+  has_remote: boolean;
+  upstream: string | null;
+  /** The tracked branch no longer exists on the remote. */
+  upstream_gone: boolean;
+  /** Changed files not committed, untracked ones included. */
+  uncommitted: number;
+  conflicts: number;
+  /** null without a remote. */
+  unpushed: number | null;
+  /** null without an upstream. */
+  behind: number | null;
+  operation: "merge" | "rebase" | "cherry-pick" | "revert" | "bisect" | null;
+  /** Why the status could not be read; the other fields mean nothing then. */
+  error: string | null;
+}
+
+export const listLibraryRepoStatus = () =>
+  invoke<LibraryRepoStatus[]>("list_library_repo_status");
+
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>
   invoke<number>("forget_library_repo", { relPath });
