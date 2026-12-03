@@ -1,13 +1,16 @@
 //! Read-only git status of the clones in the library: what is not committed,
 //! not pushed or not pulled yet. Nothing here touches the network or writes to
-//! a clone; `behind` is as of the last fetch.
+//! a clone; `behind` is as of the last fetch (`repo_fetch`).
 
 use anyhow::{Context, Result};
 use std::path::Path;
+use std::process::Command;
 
 use super::central_repo;
 use super::git_command::git_command;
+use super::repo_fetch;
 use super::repo_library;
+use super::skill_store::SkillStore;
 
 /// One clone's state. Several can hold at once; a clone is in sync only when
 /// [`RepoStatus::error`] is `None` and nothing below is pending.
@@ -35,29 +38,38 @@ pub struct RepoStatus {
     pub behind: Option<usize>,
     /// `merge`, `rebase`, `cherry-pick`, `revert` or `bisect` in progress.
     pub operation: Option<&'static str>,
+    /// When a fetch last succeeded, in milliseconds.
+    pub fetched_at: Option<i64>,
+    /// Why the last fetch failed: `behind` may be out of date.
+    pub fetch_error: Option<String>,
     /// Why the status could not be read; the other fields mean nothing then.
     pub error: Option<String>,
 }
 
-/// Run a read-only git command in exactly the repository at `root`.
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+/// A git command for exactly the repository at `root`.
+pub(super) fn git_in(root: &Path) -> Command {
     let mut cmd = git_command();
     // Never climb to a repository around a clone whose own `.git` is broken.
     if let Some(parent) = root.parent() {
         cmd.env("GIT_CEILING_DIRECTORIES", parent);
     }
-    let output = cmd
-        .arg("-C")
+    cmd.arg("-C")
         .arg(root)
         // `status` would rewrite the index to refresh it, which is a write to
         // the clone and can collide with the user's own git command.
         .arg("--no-optional-locks")
         .args(["-c", "core.fsmonitor=false"])
-        .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    cmd
+}
+
+/// Run a read-only git command in exactly the repository at `root`.
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = git_in(root)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .output()
         .context("Failed to run git")?;
@@ -170,12 +182,20 @@ pub fn read_status(root: &Path, rel_path: &str) -> RepoStatus {
 }
 
 /// The status of every clone in the library that is on disk.
-pub fn list_status() -> Vec<RepoStatus> {
+pub fn list_status(store: &SkillStore) -> Vec<RepoStatus> {
     let library = central_repo::skills_dir();
+    let mut fetches = repo_fetch::read_state(store);
     repo_library::list_repos()
         .into_iter()
         .filter(|repo| !repo.missing)
-        .map(|repo| read_status(&library.join(&repo.rel_path), &repo.rel_path))
+        .map(|repo| {
+            let mut status = read_status(&library.join(&repo.rel_path), &repo.rel_path);
+            if let Some(fetch) = fetches.remove(&repo.rel_path).filter(|_| status.has_remote) {
+                status.fetched_at = fetch.succeeded_at;
+                status.fetch_error = fetch.error;
+            }
+            status
+        })
         .collect()
 }
 
@@ -184,7 +204,6 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
-    use std::process::Command;
     use tempfile::{TempDir, tempdir};
 
     fn run(dir: &Path, args: &[&str]) -> String {
@@ -429,7 +448,10 @@ mod tests {
         }
         repo_library::sync_repo_skills_unlocked(&store).unwrap();
         fs::remove_dir_all(skills.join("gone")).unwrap();
-        let listed: Vec<String> = list_status().into_iter().map(|s| s.rel_path).collect();
+        let listed: Vec<String> = list_status(&store)
+            .into_iter()
+            .map(|s| s.rel_path)
+            .collect();
         central_repo::set_test_base_dir_override(None);
         assert_eq!(listed, vec!["here".to_string()]);
     }

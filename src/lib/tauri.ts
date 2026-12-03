@@ -390,12 +390,20 @@ export interface LibraryRepoStatus {
   /** null without an upstream. */
   behind: number | null;
   operation: "merge" | "rebase" | "cherry-pick" | "revert" | "bisect" | null;
+  /** When a fetch last succeeded, in milliseconds. */
+  fetched_at: number | null;
+  /** Why the last fetch failed: `behind` may be out of date. */
+  fetch_error: string | null;
   /** Why the status could not be read; the other fields mean nothing then. */
   error: string | null;
 }
 
 export const listLibraryRepoStatus = () =>
   invoke<LibraryRepoStatus[]>("list_library_repo_status");
+
+/** Fetch the clones (without `force`, not again within ten minutes), then their status. */
+export const fetchLibraryRepos = (force: boolean) =>
+  invoke<LibraryRepoStatus[]>("fetch_library_repos", { force });
 
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>

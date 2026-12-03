@@ -4938,6 +4938,7 @@ dependencies = [
  "image",
  "junction",
  "keyring",
+ "libc",
  "log",
  "notify",
  "rand",

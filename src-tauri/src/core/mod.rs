@@ -23,6 +23,7 @@ pub mod panic_log;
 pub mod path_guard;
 pub mod project_scanner;
 pub mod removals;
+pub mod repo_fetch;
 pub mod repo_library;
 pub mod repo_status;
 pub mod repo_lock;
