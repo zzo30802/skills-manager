@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
+  GitBranch,
   LayoutDashboard,
   Layers,
   Globe,
@@ -169,6 +170,7 @@ export function Sidebar() {
   const NAV_ITEMS = [
     { name: t("sidebar.dashboard"), path: "/", icon: LayoutDashboard },
     { name: t("sidebar.mySkills"), path: "/my-skills", icon: Layers },
+    { name: t("sidebar.gitRepos"), path: "/git-repos", icon: GitBranch },
     { name: t("sidebar.installSkills"), path: "/install", icon: Download },
     ...(BACKUP_ENABLED ? [{ name: t("sidebar.backup"), path: "/backup", icon: CloudUpload }] : []),
   ];

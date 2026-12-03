@@ -19,7 +19,7 @@ export const isRepoMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
 
 /**
  * The skills the app shows: every one but those off the checked-out branch
- * of their clone, which Settings → Git projects lists instead.
+ * of their clone, which the Git Repos page lists instead.
  */
 export const shownSkills = <T extends Pick<ManagedSkill, "status">>(skills: T[]): T[] =>
   skills.filter((skill) => !isOffBranchSkill(skill));

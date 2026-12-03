@@ -20,6 +20,7 @@ vi.mock("./views/Dashboard", () => ({ Dashboard: () => <p>dashboard</p> }));
 vi.mock("./views/MySkills", () => ({ MySkills: () => null }));
 vi.mock("./views/WorkspaceView", () => ({ WorkspaceView: () => null }));
 vi.mock("./views/workspaceConfigs", () => ({ CODING_WORKSPACE_CONFIG: {}, LOBSTER_WORKSPACE_CONFIG: {} }));
+vi.mock("./views/GitRepos", () => ({ GitRepos: () => null }));
 vi.mock("./views/InstallSkills", () => ({ InstallSkills: () => null }));
 vi.mock("./views/Settings", () => ({ Settings: () => null }));
 vi.mock("./views/ProjectDetail", () => ({ ProjectDetail: () => null }));

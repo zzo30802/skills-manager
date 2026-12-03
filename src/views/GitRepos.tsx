@@ -5,9 +5,16 @@ import { ChevronDown, ChevronRight, GitBranch, Link2, Loader2, RefreshCw } from 
 import { useApp } from "../context/AppContext";
 import { getErrorMessage } from "../lib/error";
 import * as api from "../lib/tauri";
-import type { HiddenRepoSkill, IgnoredRepoSkill, LibraryRepo, SkillRef } from "../lib/tauri";
+import { repoBadges, type RepoBadgeTone } from "../lib/repoStatus";
+import type {
+  HiddenRepoSkill,
+  IgnoredRepoSkill,
+  LibraryRepo,
+  LibraryRepoStatus,
+  SkillRef,
+} from "../lib/tauri";
 import { cn } from "../utils";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 
 const smallButton = "app-button-secondary h-7 shrink-0 gap-1.5 px-2.5 py-0 text-[12px]";
 
@@ -28,17 +35,25 @@ interface PendingConfirm {
   run: () => Promise<void>;
 }
 
+const BADGE_TONE: Record<RepoBadgeTone, string> = {
+  error: "bg-red-500/12 text-red-600 dark:text-red-400",
+  warn: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+  ok: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+  muted: "bg-surface-hover text-muted",
+};
+
 /**
- * Settings → Git projects: the git repositories cloned into the library, the
+ * The git repositories cloned into the library with their git status, the
  * skills of each that the checked-out branch does not have (hidden from the
  * library until a branch that has them is checked out), clones gone from the
  * library (to relink where they moved, or forget), and the Git project skills
  * the user removed from the app (their folders stay in the clone).
  */
-export function GitProjectsSection() {
+export function GitRepos() {
   const { t } = useTranslation();
   const { managedSkills, refreshManagedSkills } = useApp();
   const [repos, setRepos] = useState<LibraryRepo[]>([]);
+  const [statuses, setStatuses] = useState<LibraryRepoStatus[]>([]);
   const [hidden, setHidden] = useState<HiddenRepoSkill[]>([]);
   const [ignored, setIgnored] = useState<IgnoredRepoSkill[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,12 +62,14 @@ export function GitProjectsSection() {
 
   const load = useCallback(async () => {
     try {
-      const [nextRepos, nextHidden, nextIgnored] = await Promise.all([
+      const [nextRepos, nextStatuses, nextHidden, nextIgnored] = await Promise.all([
         api.listLibraryRepos(),
+        api.listLibraryRepoStatus(),
         api.listHiddenRepoSkills(),
         api.listIgnoredRepoSkills(),
       ]);
       setRepos(nextRepos);
+      setStatuses(nextStatuses);
       setHidden(nextHidden);
       setIgnored(nextIgnored);
     } catch (error: unknown) {
@@ -84,8 +101,8 @@ export function GitProjectsSection() {
   }, [hidden]);
 
   const refLabel = (ref: SkillRef) => {
-    if (ref.kind === "head") return t("settings.repos.refHead");
-    if (ref.kind === "tag") return t("settings.repos.refTag", { name: ref.name });
+    if (ref.kind === "head") return t("gitRepos.refHead");
+    if (ref.kind === "tag") return t("gitRepos.refTag", { name: ref.name });
     return ref.name;
   };
 
@@ -100,61 +117,67 @@ export function GitProjectsSection() {
   const askForget = (repo: LibraryRepo) => {
     const count = managedSkills.filter((skill) => isWithin(skill.central_path, repo.root)).length;
     setConfirm({
-      title: t("settings.repos.forgetTitle", { repo: repo.rel_path }),
-      message: t("settings.repos.forgetConfirm", { count }),
-      confirmLabel: t("settings.repos.forget"),
+      title: t("gitRepos.forgetTitle", { repo: repo.rel_path }),
+      message: t("gitRepos.forgetConfirm", { count }),
+      confirmLabel: t("gitRepos.forget"),
       run: () =>
         run(`forget:${repo.rel_path}`, async () => {
           await api.forgetLibraryRepo(repo.rel_path);
-          return t("settings.repos.forgotten", { repo: repo.rel_path });
+          return t("gitRepos.forgotten", { repo: repo.rel_path });
         }),
     });
   };
 
   const askRemoveHidden = (skill: HiddenRepoSkill) =>
     setConfirm({
-      title: t("settings.repos.removeHiddenTitle", { name: skill.name }),
-      message: t("settings.repos.removeHiddenConfirm"),
-      confirmLabel: t("settings.repos.removeHidden"),
+      title: t("gitRepos.removeHiddenTitle", { name: skill.name }),
+      message: t("gitRepos.removeHiddenConfirm"),
+      confirmLabel: t("gitRepos.removeHidden"),
       run: () =>
         run(`hidden:${skill.id}`, async () => {
           await api.deleteManagedSkill(skill.id);
-          return t("settings.repos.removedHidden", { name: skill.name });
+          return t("gitRepos.removedHidden", { name: skill.name });
         }),
     });
 
   const relink = (repo: LibraryRepo, to: string) =>
     run(`relink:${repo.rel_path}`, async () => {
       await api.relinkLibraryRepo(repo.rel_path, to);
-      return t("settings.repos.relinked", { to });
+      return t("gitRepos.relinked", { to });
     });
 
   return (
-    <section>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="app-section-title">{t("settings.repos.title")}</h2>
+    <div className="app-page app-page-narrow">
+      <div className="app-page-header flex items-center justify-between gap-3">
+        <h1 className="app-page-title flex items-center gap-2">
+          {t("gitRepos.title")}
+          <span className="app-badge">{repos.length}</span>
+        </h1>
         <button
           type="button"
           className={smallButton}
           disabled={busy !== null}
           onClick={() =>
-            void run("rescan", async () => {
+            void run("refresh", async () => {
               await api.rescanLibraryRepos();
-              return t("settings.repos.rescanned");
+              await api.fetchLibraryRepos(true);
+              return undefined;
             })
           }
         >
-          <RefreshCw className={cn("h-3 w-3", busy === "rescan" && "animate-spin")} />
-          {t("settings.repos.rescan")}
+          <RefreshCw className={cn("h-3 w-3", busy === "refresh" && "animate-spin")} />
+          {t("gitRepos.refresh")}
         </button>
       </div>
       <div className="app-panel overflow-hidden divide-y divide-border-faint">
         {repos.length === 0 ? (
-          <p className="px-5 py-3 text-[12px] text-muted">{t("settings.repos.empty")}</p>
+          <p className="px-5 py-3 text-[12px] text-muted">{t("gitRepos.empty")}</p>
         ) : (
           repos.map((repo) => {
             const repoHidden = hiddenByRepo.get(repo.rel_path) ?? [];
             const open = expanded.has(repo.rel_path);
+            const status = statuses.find((s) => s.rel_path === repo.rel_path);
+            const problem = status?.error ?? status?.fetch_error;
             return (
               <div key={repo.rel_path} className="px-5 py-2.5" data-testid={`repo:${repo.rel_path}`}>
                 <div className="flex items-center gap-3">
@@ -169,12 +192,12 @@ export function GitProjectsSection() {
                     {repo.rel_path}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-[12px] text-muted" title={repo.origin_url ?? undefined}>
-                    {repo.origin_url ? shortRemote(repo.origin_url) : t("settings.repos.noRemote")}
+                    {repo.origin_url && shortRemote(repo.origin_url)}
                   </span>
                   {repo.missing ? (
                     <>
                       <span className="shrink-0 rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 dark:text-amber-400">
-                        {t("settings.repos.missing")}
+                        {t("gitRepos.missing")}
                       </span>
                       <button
                         type="button"
@@ -183,20 +206,46 @@ export function GitProjectsSection() {
                         onClick={() => askForget(repo)}
                       >
                         {busy === `forget:${repo.rel_path}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                        {t("settings.repos.forget")}
+                        {t("gitRepos.forget")}
                       </button>
                     </>
                   ) : (
-                    <span className="shrink-0 font-mono text-[12px] text-muted">
-                      {repo.branch ?? t("settings.repos.detached")}
-                    </span>
+                    <>
+                      {status &&
+                        repoBadges(status).map((badge) => (
+                          <span
+                            key={badge.key}
+                            className={cn(
+                              "shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium",
+                              BADGE_TONE[badge.tone]
+                            )}
+                          >
+                            {t(`gitRepos.status.${badge.key}`, { count: badge.count })}
+                          </span>
+                        ))}
+                      <span className="shrink-0 font-mono text-[12px] text-muted">
+                        {repo.branch ?? t("gitRepos.detached")}
+                      </span>
+                    </>
                   )}
                 </div>
+
+                {problem && (
+                  <p className="mt-1 break-words pl-[26px] text-[12px] text-danger">
+                    {problem}
+                    {status?.fetch_error && status.fetched_at !== null && (
+                      <span className="text-muted">
+                        {" · "}
+                        {t("gitRepos.lastFetched", { time: new Date(status.fetched_at).toLocaleString() })}
+                      </span>
+                    )}
+                  </p>
+                )}
 
                 {repo.missing && (
                   <div className="mt-2 space-y-1.5 pl-[26px]">
                     {repo.relink_candidates.length === 0 ? (
-                      <p className="text-[12px] text-muted">{t("settings.repos.noCandidates")}</p>
+                      <p className="text-[12px] text-muted">{t("gitRepos.noCandidates")}</p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
                         {repo.relink_candidates.map((candidate) => (
@@ -212,7 +261,7 @@ export function GitProjectsSection() {
                             ) : (
                               <Link2 className="h-3 w-3" />
                             )}
-                            {t("settings.repos.relinkTo", { path: candidate })}
+                            {t("gitRepos.relinkTo", { path: candidate })}
                           </button>
                         ))}
                       </div>
@@ -229,7 +278,7 @@ export function GitProjectsSection() {
                       onClick={() => toggle(repo.rel_path)}
                     >
                       {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                      {t("settings.repos.hidden", { count: repoHidden.length })}
+                      {t("gitRepos.hidden", { count: repoHidden.length })}
                     </button>
                     {open && (
                       <div className="mt-1.5 space-y-1.5">
@@ -241,7 +290,7 @@ export function GitProjectsSection() {
                             <span className="flex min-w-0 flex-1 flex-wrap gap-1">
                               {skill.error ? (
                                 <span className="text-[12px] text-amber-600 dark:text-amber-400">
-                                  {t("settings.repos.refsUnknown", { error: skill.error })}
+                                  {t("gitRepos.refsUnknown", { error: skill.error })}
                                 </span>
                               ) : (
                                 skill.refs.map((ref) => (
@@ -261,7 +310,7 @@ export function GitProjectsSection() {
                               onClick={() => askRemoveHidden(skill)}
                             >
                               {busy === `hidden:${skill.id}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                              {t("settings.repos.removeHidden")}
+                              {t("gitRepos.removeHidden")}
                             </button>
                           </div>
                         ))}
@@ -275,7 +324,7 @@ export function GitProjectsSection() {
         )}
         {ignored.length > 0 && (
           <div className="px-5 py-3">
-            <h3 className="mb-2 text-[13px] font-semibold text-primary">{t("settings.repos.ignoredTitle")}</h3>
+            <h3 className="mb-2 text-[13px] font-semibold text-primary">{t("gitRepos.ignoredTitle")}</h3>
             <div className="space-y-1.5">
               {ignored.map((skill) => (
                 <div key={skill.path} className="flex items-center gap-3">
@@ -284,7 +333,7 @@ export function GitProjectsSection() {
                       "min-w-0 flex-1 truncate font-mono text-[12px]",
                       skill.exists ? "text-secondary" : "text-muted line-through"
                     )}
-                    title={skill.exists ? skill.path : t("settings.repos.ignoredGone")}
+                    title={skill.exists ? skill.path : t("gitRepos.ignoredGone")}
                   >
                     {skill.path}
                   </span>
@@ -295,12 +344,12 @@ export function GitProjectsSection() {
                     onClick={() =>
                       void run(`unignore:${skill.path}`, async () => {
                         await api.unignoreRepoSkill(skill.path);
-                        return t("settings.repos.unignored", { path: skill.path });
+                        return t("gitRepos.unignored", { path: skill.path });
                       })
                     }
                   >
                     {busy === `unignore:${skill.path}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                    {t("settings.repos.unignore")}
+                    {t("gitRepos.unignore")}
                   </button>
                 </div>
               ))}
@@ -318,6 +367,6 @@ export function GitProjectsSection() {
           await confirm?.run();
         }}
       />
-    </section>
+    </div>
   );
 }

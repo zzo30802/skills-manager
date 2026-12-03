@@ -1200,7 +1200,7 @@ export function MySkills() {
 
   const sourceTypeLabel = (skill: ManagedSkill) =>
     isRepoSkill(skill)
-      ? repoLabel(skill, t("settings.repos.detached"))
+      ? repoLabel(skill, t("gitRepos.detached"))
       : skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
 
   const deleteLabel = (skill: ManagedSkill) =>

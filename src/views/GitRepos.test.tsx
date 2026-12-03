@@ -2,11 +2,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GitProjectsSection } from "./GitProjectsSection";
-import type { HiddenRepoSkill, LibraryRepo, ManagedSkill } from "../lib/tauri";
+import { GitRepos } from "./GitRepos";
+import type { HiddenRepoSkill, LibraryRepo, LibraryRepoStatus, ManagedSkill } from "../lib/tauri";
 
 const api = vi.hoisted(() => ({
   listLibraryRepos: vi.fn(),
+  listLibraryRepoStatus: vi.fn(),
+  fetchLibraryRepos: vi.fn(),
   listHiddenRepoSkills: vi.fn(),
   listIgnoredRepoSkills: vi.fn(),
   rescanLibraryRepos: vi.fn(),
@@ -21,11 +23,10 @@ const app = vi.hoisted(() => ({
 }));
 
 // Keys come back with their values, so a test can see what a label says.
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, values?: Record<string, unknown>) => (values ? `${key}${JSON.stringify(values)}` : key),
-  }),
-}));
+vi.mock("react-i18next", () => {
+  const t = (key: string, values?: Record<string, unknown>) => (values ? `${key}${JSON.stringify(values)}` : key);
+  return { useTranslation: () => ({ t }) };
+});
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../context/AppContext", () => ({ useApp: () => app }));
 vi.mock("../lib/tauri", () => api);
@@ -59,7 +60,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 async function render() {
-  await act(async () => root.render(<GitProjectsSection />));
+  await act(async () => root.render(<GitRepos />));
 }
 
 const buttonWith = (text: string) => {
@@ -77,6 +78,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.managedSkills = [];
   api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
+  api.listLibraryRepoStatus.mockResolvedValue([]);
   api.listHiddenRepoSkills.mockResolvedValue([]);
   api.listIgnoredRepoSkills.mockResolvedValue([]);
   container = document.createElement("div");
@@ -90,26 +92,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("GitProjectsSection", () => {
+describe("GitRepos", () => {
   it("lists the skills off the current branch with the branches and tags that have them", async () => {
     api.listHiddenRepoSkills.mockResolvedValue([hiddenSkill]);
     await render();
-    const toggle = buttonWith('settings.repos.hidden{"count":1}');
+    const toggle = buttonWith('gitRepos.hidden{"count":1}');
     expect(container.textContent).not.toContain("new-skill");
 
     await click(toggle);
     expect(container.textContent).toContain("new-skill");
     expect(container.textContent).toContain("dev");
     expect(container.textContent).toContain("origin/feature");
-    expect(container.textContent).toContain('settings.repos.refTag{"name":"v1.0"}');
+    expect(container.textContent).toContain('gitRepos.refTag{"name":"v1.0"}');
   });
 
   it("says when a hidden skill's branches cannot be read", async () => {
     api.listHiddenRepoSkills.mockResolvedValue([{ ...hiddenSkill, refs: [], error: "cannot read the ref refs/heads/dev" }]);
     await render();
-    await click(buttonWith("settings.repos.hidden"));
+    await click(buttonWith("gitRepos.hidden"));
     expect(container.textContent).toContain(
-      'settings.repos.refsUnknown{"error":"cannot read the ref refs/heads/dev"}'
+      'gitRepos.refsUnknown{"error":"cannot read the ref refs/heads/dev"}'
     );
   });
 
@@ -117,14 +119,14 @@ describe("GitProjectsSection", () => {
     api.listHiddenRepoSkills.mockResolvedValue([hiddenSkill]);
     api.deleteManagedSkill.mockResolvedValue(undefined);
     await render();
-    await click(buttonWith("settings.repos.hidden"));
-    await click(buttonWith("settings.repos.removeHidden"));
+    await click(buttonWith("gitRepos.hidden"));
+    await click(buttonWith("gitRepos.removeHidden"));
     expect(api.deleteManagedSkill).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("settings.repos.removeHiddenConfirm");
+    expect(container.textContent).toContain("gitRepos.removeHiddenConfirm");
 
     // The dialog's confirm button is the last one with the label.
     const confirms = [...container.querySelectorAll("button")].filter((b) =>
-      b.textContent?.includes("settings.repos.removeHidden")
+      b.textContent?.includes("gitRepos.removeHidden")
     );
     await click(confirms[confirms.length - 1]);
     expect(api.deleteManagedSkill).toHaveBeenCalledWith("s-new");
@@ -137,15 +139,15 @@ describe("GitProjectsSection", () => {
     ]);
     api.relinkLibraryRepo.mockResolvedValue({ moved: 2, merged: 2 });
     await render();
-    await click(buttonWith('settings.repos.relinkTo{"path":"ios-renamed"}'));
+    await click(buttonWith('gitRepos.relinkTo{"path":"ios-renamed"}'));
     expect(api.relinkLibraryRepo).toHaveBeenCalledWith("skills-ios", "ios-renamed");
   });
 
   it("says where to look when no clone of a missing repository is in the library", async () => {
     api.listLibraryRepos.mockResolvedValue([repo("skills-ios", { missing: true })]);
     await render();
-    expect(container.textContent).toContain("settings.repos.noCandidates");
-    expect(container.textContent).not.toContain("settings.repos.relinkTo");
+    expect(container.textContent).toContain("gitRepos.noCandidates");
+    expect(container.textContent).not.toContain("gitRepos.relinkTo");
   });
 
   it("forgets a missing repository only after confirming how many records go", async () => {
@@ -158,14 +160,60 @@ describe("GitProjectsSection", () => {
       { id: "d", central_path: `${LIB}/other/review` },
     ] as ManagedSkill[];
     await render();
-    await click(buttonWith("settings.repos.forget"));
+    await click(buttonWith("gitRepos.forget"));
     expect(api.forgetLibraryRepo).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('settings.repos.forgetConfirm{"count":2}');
+    expect(container.textContent).toContain('gitRepos.forgetConfirm{"count":2}');
 
     const confirms = [...container.querySelectorAll("button")].filter(
-      (b) => b.textContent === "settings.repos.forget"
+      (b) => b.textContent === "gitRepos.forget"
     );
     await click(confirms[confirms.length - 1]);
     expect(api.forgetLibraryRepo).toHaveBeenCalledWith("skills-ios");
+  });
+
+  const status = (over: Partial<LibraryRepoStatus> = {}): LibraryRepoStatus => ({
+    rel_path: "skills-ios", branch: "main", has_commits: true, has_remote: true,
+    upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
+    unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
+    ...over,
+  });
+
+  it("shows each clone's own status", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("android-skills")]);
+    api.listLibraryRepoStatus.mockResolvedValue([
+      status({ rel_path: "android-skills" }),
+      status({ uncommitted: 2, unpushed: 1 }),
+    ]);
+    await render();
+    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
+    expect(row("skills-ios")).toContain('gitRepos.status.uncommitted{"count":2}');
+    expect(row("skills-ios")).toContain('gitRepos.status.unpushed{"count":1}');
+    expect(row("skills-ios")).not.toContain("gitRepos.status.synced");
+    expect(row("android-skills")).toContain("gitRepos.status.synced");
+  });
+
+  it("shows why a fetch failed and when one last worked", async () => {
+    api.listLibraryRepoStatus.mockResolvedValue([status({ fetch_error: "could not resolve host" })]);
+    await render();
+    expect(container.textContent).toContain("could not resolve host");
+    expect(container.textContent).toContain("gitRepos.lastFetched");
+    expect(container.textContent).not.toContain("gitRepos.status.synced");
+  });
+
+  it("shows why a clone cannot be read", async () => {
+    api.listLibraryRepoStatus.mockResolvedValue([status({ error: "not a git repository" })]);
+    await render();
+    expect(container.textContent).toContain("gitRepos.status.unreadable");
+    expect(container.textContent).toContain("not a git repository");
+  });
+
+  it("scans and fetches on Refresh", async () => {
+    api.rescanLibraryRepos.mockResolvedValue({});
+    api.fetchLibraryRepos.mockResolvedValue([]);
+    await render();
+    await click(buttonWith("gitRepos.refresh"));
+    expect(api.rescanLibraryRepos).toHaveBeenCalled();
+    expect(api.fetchLibraryRepos).toHaveBeenCalledWith(true);
+    expect(api.listLibraryRepoStatus).toHaveBeenCalledTimes(2);
   });
 });

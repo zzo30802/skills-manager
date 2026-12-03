@@ -58,7 +58,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
   const [tools, setTools] = useState<ToolInfo[]>([]);
   // Always set through `shownSkills`: a Git project skill off the checked-out
-  // branch of its clone is hidden everywhere (Settings → Git projects lists it).
+  // branch of its clone is hidden everywhere (the Git Repos page lists it).
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);

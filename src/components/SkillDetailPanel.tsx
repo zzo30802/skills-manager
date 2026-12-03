@@ -468,7 +468,7 @@ function SkillDetailPanelContent({
   }
 
   const sourceType = isRepoSkill(skill)
-    ? repoLabel(skill, t("settings.repos.detached"))
+    ? repoLabel(skill, t("gitRepos.detached"))
     : sourceTypeLabel(skill.source_type);
   const sourceShort = shortSourceRef(skill.source_ref);
 

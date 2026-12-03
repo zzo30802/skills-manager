@@ -27,5 +27,6 @@ describe("Sidebar", () => {
     );
     expect(html).toContain('href="/my-skills"');
     expect(html).not.toContain("/backup");
+    expect(html.indexOf('href="/git-repos"')).toBeGreaterThan(html.indexOf('href="/my-skills"'));
   });
 });
