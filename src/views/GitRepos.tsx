@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, GitBranch, Link2, Loader2, RefreshCw } from 
 import { useApp } from "../context/AppContext";
 import { getErrorMessage } from "../lib/error";
 import * as api from "../lib/tauri";
-import { repoBadges, type RepoBadgeTone } from "../lib/repoStatus";
+import { isOffDefault, repoBadges, type RepoBadgeTone } from "../lib/repoStatus";
 import type {
   HiddenRepoSkill,
   IgnoredRepoSkill,
@@ -182,6 +182,10 @@ export function GitRepos() {
             const open = expanded.has(repo.rel_path);
             const status = repoStatuses.find((s) => s.rel_path === repo.rel_path);
             const problem = status?.error ?? status?.fetch_error;
+            const users =
+              status && isOffDefault(status)
+                ? [...status.used_by, ...(status.used_globally ? [t("sidebar.globalWorkspace")] : [])]
+                : [];
             return (
               <div key={repo.rel_path} className="px-5 py-2.5" data-testid={`repo:${repo.rel_path}`}>
                 <div className="flex items-center gap-3">
@@ -224,7 +228,7 @@ export function GitRepos() {
                               BADGE_TONE[badge.tone]
                             )}
                           >
-                            {t(`gitRepos.status.${badge.key}`, { count: badge.count })}
+                            {t(`gitRepos.status.${badge.key}`, { count: badge.count, branch: badge.branch })}
                           </span>
                         ))}
                       <span className="shrink-0 font-mono text-[12px] text-muted">
@@ -243,6 +247,12 @@ export function GitRepos() {
                         {t("gitRepos.lastFetched", { time: new Date(status.fetched_at).toLocaleString() })}
                       </span>
                     )}
+                  </p>
+                )}
+
+                {users.length > 0 && (
+                  <p className="mt-1 pl-[26px] text-[12px] text-muted">
+                    {t("gitRepos.usedBy", { names: users.join(", ") })}
                   </p>
                 )}
 

@@ -511,7 +511,9 @@
       "removeMissingConfirm": "要移除「{{name}}」的记录、Preset 和标签吗？",
       "batchNote": "{{count}} 个 Git Repo Skill 的文件会留在 repo。",
       "repoMissing": "Repo 缺失",
-      "repoMissingHint": "请到 Git Repo 重新关联或忘记 {{repo}}"
+      "repoMissingHint": "请到 Git Repo 重新关联或忘记 {{repo}}",
+      "uncommitted": "未提交",
+      "uncommittedHint": "打开 Git Repo"
     }
   },
   "gitRepos": {
@@ -558,8 +560,10 @@
       "upstreamGone": "Upstream 已删除",
       "noUpstream": "没有 upstream",
       "notFetched": "尚未 fetch",
-      "synced": "已同步"
-    }
+      "synced": "已同步",
+      "offDefault": "不在 {{branch}}"
+    },
+    "usedBy": "使用中：{{names}}"
   },
   "install": {
     "title": "安装 Skills",

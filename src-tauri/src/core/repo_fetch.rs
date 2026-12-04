@@ -93,7 +93,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<
 
 /// The remote the checked-out branch tracks, else `origin`, else the first
 /// one. `None` without a remote.
-fn remote_to_fetch(root: &Path) -> Result<Option<String>> {
+pub(super) fn remote_to_fetch(root: &Path) -> Result<Option<String>> {
     let out = repo_status::git(root, &["remote"])?;
     let remotes: Vec<String> = String::from_utf8_lossy(&out)
         .lines()

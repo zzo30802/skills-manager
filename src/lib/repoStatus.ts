@@ -6,15 +6,39 @@ export type RepoBadgeTone = "error" | "warn" | "muted" | "ok";
 export interface RepoBadge {
   key: string;
   count?: number;
+  branch?: string;
   tone: RepoBadgeTone;
 }
+
+/** Checked out on something other than the remote's default branch. */
+export const isOffDefault = (status: LibraryRepoStatus) =>
+  status.default_branch !== null && status.branch !== status.default_branch;
+
+/**
+ * Whether the user has something to do in a clone: commit, push, pull, finish
+ * a merge, or fix or relink it. A failed fetch alone is not: offline, every
+ * clone would count.
+ */
+export const needsAction = (status: LibraryRepoStatus) =>
+  status.missing ||
+  status.error !== null ||
+  status.operation !== null ||
+  status.conflicts > 0 ||
+  status.uncommitted > 0 ||
+  (status.unpushed ?? 0) > 0 ||
+  (status.behind ?? 0) > 0;
 
 /**
  * What to show for a clone's git status. Several can hold at once. "Synced"
  * only when nothing is pending and the remote was actually asked.
  */
 export function repoBadges(status: LibraryRepoStatus): RepoBadge[] {
+  // The Git Repos page says so itself, with what to do.
+  if (status.missing) return [];
   if (status.error !== null) return [{ key: "unreadable", tone: "error" }];
+  const offDefault: RepoBadge[] = isOffDefault(status)
+    ? [{ key: "offDefault", branch: status.default_branch!, tone: "warn" }]
+    : [];
   const badges: RepoBadge[] = [];
   const counted = (key: string, count: number | null, tone: RepoBadgeTone) => {
     if (count) badges.push({ key, count, tone });
@@ -35,6 +59,8 @@ export function repoBadges(status: LibraryRepoStatus): RepoBadge[] {
   } else if (status.upstream === null) {
     badges.push({ key: "noUpstream", tone: "muted" });
   }
-  if (badges.length > 0) return badges;
-  return [status.fetched_at === null ? { key: "notFetched", tone: "muted" } : { key: "synced", tone: "ok" }];
+  if (badges.length === 0) {
+    badges.push(status.fetched_at === null ? { key: "notFetched", tone: "muted" } : { key: "synced", tone: "ok" });
+  }
+  return [...offDefault, ...badges];
 }

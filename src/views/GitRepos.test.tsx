@@ -176,6 +176,7 @@ describe("GitRepos", () => {
     rel_path: "skills-ios", branch: "main", has_commits: true, has_remote: true,
     upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
     unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
+    missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
     ...over,
   });
 
@@ -215,6 +216,19 @@ describe("GitRepos", () => {
     expect(api.rescanLibraryRepos).toHaveBeenCalled();
     expect(api.fetchLibraryRepos).toHaveBeenCalledWith(true);
     expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the default branch and who uses a clone checked out elsewhere", async () => {
+    app.repoStatuses = [status({ branch: "try-x", used_by: ["ios-app", "watch-app"], used_globally: true })];
+    await render();
+    expect(container.textContent).toContain('gitRepos.status.offDefault{"branch":"main"}');
+    expect(container.textContent).toContain('gitRepos.usedBy{"names":"ios-app, watch-app, sidebar.globalWorkspace"}');
+  });
+
+  it("does not name users of a clone on its default branch", async () => {
+    app.repoStatuses = [status({ used_by: ["stale"], used_globally: true })];
+    await render();
+    expect(container.textContent).not.toContain("gitRepos.usedBy");
   });
 
   it("lists the clones again when their status was read again", async () => {

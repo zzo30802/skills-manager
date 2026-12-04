@@ -171,7 +171,12 @@ export function MySkills() {
     closeSkillDetail,
     projects,
     refreshProjects,
+    repoStatuses,
   } = useApp();
+  const uncommittedIds = useMemo(
+    () => new Set(repoStatuses.flatMap((status) => status.changed_skill_ids)),
+    [repoStatuses]
+  );
   const [viewMode, setViewMode, groupBySource, setGroupBySource] = useSkillViewMode();
   // Grouping is a view preference, so it persists; which groups are open is
   // session state, because a group the user expanded once is not a statement
@@ -1707,8 +1712,17 @@ export function MySkills() {
                     <p className="text-[13px] leading-[18px] text-muted truncate">
                       {skill.description || "—"}
                     </p>
-                    {((badge && !showUpdatePill) || conflictIds.has(skill.id)) && (
+                    {((badge && !showUpdatePill) || conflictIds.has(skill.id) || uncommittedIds.has(skill.id)) && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {uncommittedIds.has(skill.id) && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                            className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[13px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+                            title={t("mySkills.repo.uncommittedHint")}
+                          >
+                            {t("mySkills.repo.uncommitted")}
+                          </button>
+                        )}
                         {conflictIds.has(skill.id) && (
                           <button
                             onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
@@ -1872,6 +1886,15 @@ export function MySkills() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2.5">
+                  {uncommittedIds.has(skill.id) && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                      className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+                      title={t("mySkills.repo.uncommittedHint")}
+                    >
+                      {t("mySkills.repo.uncommitted")}
+                    </button>
+                  )}
                   {conflictIds.has(skill.id) && (
                     <button
                       onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}

@@ -511,7 +511,9 @@
       "removeMissingConfirm": "Remove the record of \"{{name}}\" with its presets and tags?",
       "batchNote": "Files of {{count}} Git Repo skill(s) stay in the repo.",
       "repoMissing": "Repo missing",
-      "repoMissingHint": "Relink or forget {{repo}} in Git Repos"
+      "repoMissingHint": "Relink or forget {{repo}} in Git Repos",
+      "uncommitted": "Uncommitted",
+      "uncommittedHint": "Open Git Repos"
     }
   },
   "gitRepos": {
@@ -558,8 +560,10 @@
       "upstreamGone": "Upstream deleted",
       "noUpstream": "No upstream",
       "notFetched": "Not fetched",
-      "synced": "Synced"
-    }
+      "synced": "Synced",
+      "offDefault": "Not on {{branch}}"
+    },
+    "usedBy": "In use: {{names}}"
   },
   "install": {
     "title": "Install Skills",

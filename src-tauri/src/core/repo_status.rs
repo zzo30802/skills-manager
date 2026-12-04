@@ -10,7 +10,7 @@ use super::central_repo;
 use super::git_command::git_command;
 use super::repo_fetch;
 use super::repo_library;
-use super::skill_store::SkillStore;
+use super::skill_store::{SkillRecord, SkillStore};
 
 /// One clone's state. Several can hold at once; a clone is in sync only when
 /// [`RepoStatus::error`] is `None` and nothing below is pending.
@@ -44,6 +44,22 @@ pub struct RepoStatus {
     pub fetch_error: Option<String>,
     /// Why the status could not be read; the other fields mean nothing then.
     pub error: Option<String>,
+    /// The clone was recorded but is gone from the library; nothing else is
+    /// filled in.
+    pub missing: bool,
+    /// The branch the remote's HEAD points at (`main`); `None` when the clone
+    /// does not know it.
+    pub default_branch: Option<String>,
+    /// The skills of this clone with changes not committed.
+    pub changed_skill_ids: Vec<String>,
+    /// Off the default branch only: the projects with a skill of this clone
+    /// deployed, by name, and whether one is deployed to an agent globally.
+    pub used_by: Vec<String>,
+    pub used_globally: bool,
+    /// Paths with changes not committed, relative to the clone; an untracked
+    /// folder ends in `/`.
+    #[serde(skip)]
+    changed_paths: Vec<String>,
 }
 
 /// A git command for exactly the repository at `root`.
@@ -80,6 +96,15 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// The path at the end of a porcelain v2 record of `fields` fields; paths can
+/// hold spaces.
+fn record_path(record: &str, fields: usize) -> Option<String> {
+    record
+        .splitn(fields, ' ')
+        .nth(fields - 1)
+        .map(str::to_string)
+}
+
 /// Fill `status` from `git status --porcelain=v2 --branch -z`.
 fn parse_porcelain(out: &[u8], status: &mut RepoStatus) {
     let mut tracked_counts = false;
@@ -106,19 +131,26 @@ fn parse_porcelain(out: &[u8], status: &mut RepoStatus) {
             }
             continue;
         }
-        match record.as_bytes().first() {
-            Some(b'1' | b'?') => status.uncommitted += 1,
+        let path = match record.as_bytes().first() {
+            Some(b'1') => record_path(&record, 9),
+            Some(b'?') => record_path(&record, 2),
             Some(b'2') => {
-                status.uncommitted += 1;
-                // A rename is followed by its old path.
-                records.next();
+                // A rename is followed by its old path, which changed too.
+                if let Some(old) = records.next() {
+                    status
+                        .changed_paths
+                        .push(String::from_utf8_lossy(old).into_owned());
+                }
+                record_path(&record, 10)
             }
             Some(b'u') => {
-                status.uncommitted += 1;
                 status.conflicts += 1;
+                record_path(&record, 11)
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        status.uncommitted += 1;
+        status.changed_paths.extend(path);
     }
     status.upstream_gone = status.upstream.is_some() && status.has_commits && !tracked_counts;
 }
@@ -159,10 +191,85 @@ fn read_into(root: &Path, status: &mut RepoStatus) -> Result<()> {
         status.unpushed = Some(String::from_utf8_lossy(&out).trim().parse()?);
     }
 
+    status.default_branch = default_branch(root);
+
     let git_dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
     let git_dir = String::from_utf8_lossy(&git_dir).trim_end().to_string();
     status.operation = operation_in(Path::new(&git_dir));
     Ok(())
+}
+
+/// The branch the HEAD of the remote that is fetched points at, as of the
+/// clone or the last `git remote set-head`.
+fn default_branch(root: &Path) -> Option<String> {
+    let remote = repo_fetch::remote_to_fetch(root).ok()??;
+    let out = git(
+        root,
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            &format!("refs/remotes/{remote}/HEAD"),
+        ],
+    )
+    .ok()?;
+    let head = String::from_utf8_lossy(&out).trim().to_string();
+    head.strip_prefix(&format!("{remote}/")).map(str::to_string)
+}
+
+/// Whether a change at `changed` (relative to the clone) is inside the skill
+/// at `skill` (relative to the clone, `""` for the clone itself).
+fn change_is_in(changed: &str, skill: &str) -> bool {
+    skill.is_empty()
+        || changed == skill
+        || changed
+            .strip_prefix(skill)
+            .is_some_and(|rest| rest.starts_with('/'))
+        // An untracked folder around the skill.
+        || (changed.ends_with('/') && skill.starts_with(changed))
+}
+
+/// `(rel_path, id)` of the skills recorded inside the clone at `root`.
+fn skills_in(skills: &[SkillRecord], root: &Path) -> Vec<(String, String)> {
+    skills
+        .iter()
+        .filter_map(|skill| {
+            let rel = Path::new(&skill.central_path).strip_prefix(root).ok()?;
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            Some((rel, skill.id.clone()))
+        })
+        .collect()
+}
+
+/// The projects with a skill folder that is, or links into, the clone at `root`, and
+/// whether a skill of it is deployed to an agent globally.
+fn users_of(store: &SkillStore, root: &Path, skills: &[(String, String)]) -> (Vec<String>, bool) {
+    let globally = skills.iter().any(|(_, id)| {
+        store
+            .get_targets_for_skill(id)
+            .is_ok_and(|targets| !targets.is_empty())
+    });
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return (Vec::new(), globally);
+    };
+    let projects = crate::commands::projects::project_skill_roots(store).unwrap_or_default();
+    let mut names: Vec<String> = projects
+        .into_iter()
+        .filter(|(_, folders)| {
+            folders.iter().any(|folder| {
+                std::fs::read_dir(folder).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        std::fs::canonicalize(entry.path())
+                            .is_ok_and(|target| target.starts_with(&root))
+                    })
+                })
+            })
+        })
+        .map(|(project, _)| project.name)
+        .collect();
+    names.sort();
+    names.dedup();
+    (names, globally)
 }
 
 /// The status of the clone at `root`.
@@ -185,14 +292,35 @@ pub fn read_status(root: &Path, rel_path: &str) -> RepoStatus {
 pub fn list_status(store: &SkillStore) -> Vec<RepoStatus> {
     let library = central_repo::skills_dir();
     let mut fetches = repo_fetch::read_state(store);
+    let skills = store.get_all_skills().unwrap_or_default();
     repo_library::list_repos()
         .into_iter()
-        .filter(|repo| !repo.missing)
         .map(|repo| {
-            let mut status = read_status(&library.join(&repo.rel_path), &repo.rel_path);
+            if repo.missing {
+                return RepoStatus {
+                    rel_path: repo.rel_path,
+                    missing: true,
+                    ..Default::default()
+                };
+            }
+            let root = library.join(&repo.rel_path);
+            let mut status = read_status(&root, &repo.rel_path);
             if let Some(fetch) = fetches.remove(&repo.rel_path).filter(|_| status.has_remote) {
                 status.fetched_at = fetch.succeeded_at;
                 status.fetch_error = fetch.error;
+            }
+            let in_clone = skills_in(&skills, &root);
+            status.changed_skill_ids = in_clone
+                .iter()
+                .filter(|(rel, _)| status.changed_paths.iter().any(|c| change_is_in(c, rel)))
+                .map(|(_, id)| id.clone())
+                .collect();
+            if status
+                .default_branch
+                .as_ref()
+                .is_some_and(|default| status.branch.as_ref() != Some(default))
+            {
+                (status.used_by, status.used_globally) = users_of(store, &root, &in_clone);
             }
             status
         })
@@ -295,6 +423,16 @@ mod tests {
         let expected = RepoStatus {
             // a, b, the rename, new.txt and .gitignore.
             uncommitted: 5,
+            changed_paths: [
+                "a.txt",
+                "b.txt",
+                "? old name.txt",
+                "new name.txt",
+                ".gitignore",
+                "new.txt",
+            ]
+            .map(String::from)
+            .to_vec(),
             ..synced()
         };
         assert_eq!(read_status(&clone, "r"), expected);
@@ -311,6 +449,8 @@ mod tests {
         let expected = RepoStatus {
             unpushed: Some(2),
             behind: Some(1),
+            // The fetch learned where the remote's HEAD points.
+            default_branch: Some("main".to_string()),
             ..synced()
         };
         assert_eq!(read_status(&clone, "r"), expected);
@@ -435,24 +575,248 @@ mod tests {
         assert_eq!(fs::read(&index).unwrap(), before);
     }
 
+    struct Library {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        tmp: TempDir,
+        store: SkillStore,
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            central_repo::set_test_base_dir_override(None);
+        }
+    }
+
+    impl Library {
+        fn new() -> Self {
+            let lock = central_repo::test_base_dir_lock();
+            let tmp = tempdir().unwrap();
+            central_repo::set_test_base_dir_override(Some(tmp.path().join("base")));
+            fs::create_dir_all(central_repo::skills_dir()).unwrap();
+            let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+            Library {
+                _lock: lock,
+                tmp,
+                store,
+            }
+        }
+
+        /// A clone in the library of a remote whose `main` has `skills`.
+        fn clone(&self, name: &str, skills: &[&str]) -> PathBuf {
+            let work = self.tmp.path().join(format!("{name}-work"));
+            run(
+                self.tmp.path(),
+                &["init", "-q", "-b", "main", work.to_str().unwrap()],
+            );
+            for skill in skills {
+                fs::create_dir_all(work.join(skill)).unwrap();
+                fs::write(
+                    work.join(skill).join("SKILL.md"),
+                    format!("---\nname: {skill}\ndescription: d\n---\n"),
+                )
+                .unwrap();
+            }
+            commit(&work, "README.md", "r");
+            let remote = self.tmp.path().join(format!("{name}.git"));
+            run(
+                self.tmp.path(),
+                &[
+                    "clone",
+                    "-q",
+                    "--bare",
+                    work.to_str().unwrap(),
+                    remote.to_str().unwrap(),
+                ],
+            );
+            let skills_dir = central_repo::skills_dir();
+            run(
+                &skills_dir,
+                &["clone", "-q", remote.to_str().unwrap(), name],
+            );
+            self.scan();
+            skills_dir.join(name)
+        }
+
+        fn scan(&self) {
+            repo_library::sync_repo_skills_unlocked(&self.store).unwrap();
+        }
+
+        fn status(&self, name: &str) -> RepoStatus {
+            list_status(&self.store)
+                .into_iter()
+                .find(|s| s.rel_path == name)
+                .unwrap()
+        }
+
+        fn id_of(&self, central: &Path) -> String {
+            self.store
+                .get_all_skills()
+                .unwrap()
+                .into_iter()
+                .find(|skill| Path::new(&skill.central_path) == central)
+                .unwrap_or_else(|| panic!("no record for {}", central.display()))
+                .id
+        }
+
+        /// A project with `.claude/skills/<link>` linking to `target`.
+        fn project(&self, name: &str, link: Option<(&str, &Path)>) {
+            let path = self.tmp.path().join(name);
+            let folder = path.join(".claude/skills");
+            fs::create_dir_all(&folder).unwrap();
+            if let Some((link, target)) = link {
+                std::os::unix::fs::symlink(target, folder.join(link)).unwrap();
+            }
+            self.store
+                .insert_project(&crate::core::skill_store::ProjectRecord {
+                    id: name.to_string(),
+                    name: name.to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    workspace_type: "project".to_string(),
+                    linked_agent_key: None,
+                    linked_agent_name: None,
+                    disabled_path: None,
+                    sort_order: 0,
+                    created_at: 0,
+                    updated_at: 0,
+                })
+                .unwrap();
+        }
+    }
+
     #[test]
-    fn only_the_clones_on_disk_are_listed() {
-        let _lock = central_repo::test_base_dir_lock();
-        let tmp = tempdir().unwrap();
-        central_repo::set_test_base_dir_override(Some(tmp.path().to_path_buf()));
+    fn a_change_is_in_the_skill_whose_folder_holds_it() {
+        assert!(change_is_in("review/SKILL.md", "review"));
+        assert!(change_is_in("review", "review"));
+        assert!(change_is_in("group/deep/a.md", "group/deep"));
+        assert!(!change_is_in("review-old/SKILL.md", "review"));
+        assert!(!change_is_in("README.md", "review"));
+        assert!(!change_is_in("group/other/a.md", "group/deep"));
+        // An untracked folder holding the skill, and the clone as the skill.
+        assert!(change_is_in("group/", "group/deep"));
+        assert!(!change_is_in("gro/", "group/deep"));
+        assert!(change_is_in("README.md", ""));
+    }
+
+    #[test]
+    fn the_skills_with_changes_not_committed_are_named() {
+        let lib = Library::new();
+        let clone = lib.clone("ios", &["edited", "group/deep", "renamed", "clean", "gone"]);
+        fs::write(clone.join("edited/SKILL.md"), "changed").unwrap();
+        fs::write(clone.join("group/deep/notes.md"), "untracked").unwrap();
+        run(&clone, &["mv", "renamed", "moved-away"]);
+        fs::remove_dir_all(clone.join("gone")).unwrap();
+        fs::write(clone.join("README.md"), "not in a skill").unwrap();
+        let mut changed = lib.status("ios").changed_skill_ids;
+        changed.sort();
+        let mut expected: Vec<String> = ["edited", "group/deep", "renamed", "gone"]
+            .iter()
+            .map(|skill| lib.id_of(&clone.join(skill)))
+            .collect();
+        expected.sort();
+        assert_eq!(changed, expected);
+    }
+
+    #[test]
+    fn a_new_skill_in_an_untracked_folder_is_changed() {
+        let lib = Library::new();
+        let clone = lib.clone("ios", &["clean"]);
+        fs::create_dir_all(clone.join("group/fresh")).unwrap();
+        fs::write(
+            clone.join("group/fresh/SKILL.md"),
+            "---\nname: fresh\ndescription: d\n---\n",
+        )
+        .unwrap();
+        lib.scan();
+        let status = lib.status("ios");
+        assert_eq!(
+            status.changed_skill_ids,
+            vec![lib.id_of(&clone.join("group/fresh"))]
+        );
+    }
+
+    #[test]
+    fn off_the_default_branch_names_the_projects_and_agents_using_the_clone() {
+        let lib = Library::new();
+        let clone = lib.clone("ios", &["review", "other"]);
+        let android = lib.clone("android", &["compose"]);
+        lib.project("app-b", Some(("review", &clone.join("review"))));
+        lib.project("app-a", Some(("renamed-link", &clone.join("other"))));
+        lib.project("unrelated", Some(("compose", &android.join("compose"))));
+        lib.project("empty", None);
+
+        let status = lib.status("ios");
+        assert_eq!(status.default_branch.as_deref(), Some("main"));
+        assert!(status.used_by.is_empty(), "on the default branch");
+
+        run(&clone, &["checkout", "-q", "-b", "try-x"]);
+        let status = lib.status("ios");
+        assert_eq!(
+            status.used_by,
+            vec!["app-a".to_string(), "app-b".to_string()]
+        );
+        assert!(!status.used_globally);
+
+        lib.store
+            .insert_target(&crate::core::skill_store::SkillTargetRecord {
+                id: "t1".to_string(),
+                skill_id: lib.id_of(&clone.join("review")),
+                tool: "claude_code".to_string(),
+                target_path: lib
+                    .tmp
+                    .path()
+                    .join("agent/review")
+                    .to_string_lossy()
+                    .to_string(),
+                mode: "symlink".to_string(),
+                status: "ok".to_string(),
+                synced_at: None,
+                last_error: None,
+                source_hash: None,
+            })
+            .unwrap();
+        assert!(lib.status("ios").used_globally);
+        assert!(!lib.status("android").used_globally, "on main");
+    }
+
+    #[test]
+    fn a_detached_head_is_off_the_default_branch() {
+        let lib = Library::new();
+        let clone = lib.clone("ios", &["review"]);
+        lib.project("app", Some(("review", &clone.join("review"))));
+        run(&clone, &["checkout", "-q", "--detach"]);
+        assert_eq!(lib.status("ios").used_by, vec!["app".to_string()]);
+    }
+
+    #[test]
+    fn without_a_known_default_branch_nothing_is_flagged() {
+        let lib = Library::new();
+        let clone = lib.clone("ios", &["review"]);
+        lib.project("app", Some(("review", &clone.join("review"))));
+        run(&clone, &["remote", "set-head", "origin", "--delete"]);
+        run(&clone, &["checkout", "-q", "-b", "try-x"]);
+        let status = lib.status("ios");
+        assert_eq!(status.default_branch, None);
+        assert!(status.used_by.is_empty());
+    }
+
+    #[test]
+    fn a_clone_gone_from_the_library_is_listed_as_missing() {
+        let lib = Library::new();
         let skills = central_repo::skills_dir();
-        fs::create_dir_all(&skills).unwrap();
-        let store = crate::core::skill_store::SkillStore::new(&tmp.path().join("test.db")).unwrap();
         for name in ["here", "gone"] {
             run(&skills, &["init", "-q", "-b", "main", name]);
         }
-        repo_library::sync_repo_skills_unlocked(&store).unwrap();
+        lib.scan();
         fs::remove_dir_all(skills.join("gone")).unwrap();
-        let listed: Vec<String> = list_status(&store)
-            .into_iter()
-            .map(|s| s.rel_path)
-            .collect();
-        central_repo::set_test_base_dir_override(None);
-        assert_eq!(listed, vec!["here".to_string()]);
+        let gone = lib.status("gone");
+        assert_eq!(
+            gone,
+            RepoStatus {
+                rel_path: "gone".to_string(),
+                missing: true,
+                ..Default::default()
+            }
+        );
+        assert!(!lib.status("here").missing);
     }
 }

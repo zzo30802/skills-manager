@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { repoBadges } from "./repoStatus";
+import { needsAction, repoBadges } from "./repoStatus";
 import type { LibraryRepoStatus } from "./tauri";
 
 const synced: LibraryRepoStatus = {
   rel_path: "skills-ios", branch: "main", has_commits: true, has_remote: true,
   upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
   unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
+  missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
 };
 const keys = (over: Partial<LibraryRepoStatus>) => repoBadges({ ...synced, ...over }).map((b) => b.key);
 
@@ -33,11 +34,53 @@ describe("repoBadges", () => {
     expect(keys({ has_remote: false, upstream: null, unpushed: null, behind: null })).toEqual(["noRemote"]);
     expect(keys({ upstream: null, behind: null })).toEqual(["noUpstream"]);
     expect(keys({ upstream_gone: true, behind: null })).toEqual(["upstreamGone"]);
-    expect(keys({ branch: null, upstream: null, behind: null })).toEqual(["detached"]);
+    expect(keys({ branch: null, default_branch: null, upstream: null, behind: null })).toEqual(["detached"]);
     expect(keys({ has_commits: false, upstream: null, unpushed: null, behind: null })).toEqual(["noCommits", "noUpstream"]);
   });
 
   it("says nothing else about a clone git cannot read", () => {
     expect(keys({ error: "not a git repository", uncommitted: 3 })).toEqual(["unreadable"]);
+  });
+
+  it("flags a clone off the remote's default branch, whatever else holds", () => {
+    expect(repoBadges({ ...synced, branch: "try-x" })).toEqual([
+      { key: "offDefault", branch: "main", tone: "warn" },
+      { key: "synced", tone: "ok" },
+    ]);
+    expect(keys({ branch: "try-x", uncommitted: 1 })).toEqual(["offDefault", "uncommitted"]);
+    expect(keys({ branch: null })).toEqual(["offDefault", "detached"]);
+    expect(keys({ branch: "try-x", default_branch: null })).toEqual(["synced"]);
+  });
+
+  it("says nothing about a clone gone from the library: the page does", () => {
+    expect(repoBadges({ ...synced, missing: true })).toEqual([]);
+  });
+});
+
+describe("needsAction", () => {
+  it("counts what the user has to do something about", () => {
+    expect(needsAction(synced)).toBe(false);
+    for (const over of [
+      { missing: true },
+      { error: "broken" },
+      { operation: "merge" as const },
+      { conflicts: 1 },
+      { uncommitted: 1 },
+      { unpushed: 1 },
+      { behind: 1 },
+    ]) {
+      expect(needsAction({ ...synced, ...over }), JSON.stringify(over)).toBe(true);
+    }
+  });
+
+  it("does not count a failed fetch, a branch or what cannot be compared", () => {
+    for (const over of [
+      { fetch_error: "offline" },
+      { branch: "try-x" },
+      { unpushed: null, behind: null, has_remote: false },
+      { fetched_at: null },
+    ]) {
+      expect(needsAction({ ...synced, ...over }), JSON.stringify(over)).toBe(false);
+    }
   });
 });

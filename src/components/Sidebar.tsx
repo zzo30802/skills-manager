@@ -21,6 +21,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { BACKUP_ENABLED } from "../lib/features";
+import { needsAction } from "../lib/repoStatus";
 import { cn } from "../utils";
 import { useApp } from "../context/AppContext";
 import { CreatePresetDialog } from "./CreatePresetDialog";
@@ -51,7 +52,8 @@ export function Sidebar() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
-  const { presets, viewedPreset, setViewedPresetId, closeSkillDetail, refreshPresets, refreshManagedSkills, projects, refreshProjects, tools, managedSkills, appUpdate } = useApp();
+  const { presets, viewedPreset, setViewedPresetId, closeSkillDetail, refreshPresets, refreshManagedSkills, projects, refreshProjects, tools, managedSkills, appUpdate, repoStatuses } = useApp();
+  const reposNeedingAction = repoStatuses.filter(needsAction).length;
   const [showCreate, setShowCreate] = useState(false);
   const [showAddProject, setShowAddProject] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; icon?: string | null; description?: string | null } | null>(null);
@@ -170,7 +172,7 @@ export function Sidebar() {
   const NAV_ITEMS = [
     { name: t("sidebar.dashboard"), path: "/", icon: LayoutDashboard },
     { name: t("sidebar.mySkills"), path: "/my-skills", icon: Layers },
-    { name: t("sidebar.gitRepos"), path: "/git-repos", icon: GitBranch },
+    { name: t("sidebar.gitRepos"), path: "/git-repos", icon: GitBranch, count: reposNeedingAction },
     { name: t("sidebar.installSkills"), path: "/install", icon: Download },
     ...(BACKUP_ENABLED ? [{ name: t("sidebar.backup"), path: "/backup", icon: CloudUpload }] : []),
   ];
@@ -418,6 +420,11 @@ export function Sidebar() {
               >
                 <Icon className={cn("w-4 h-4 shrink-0", isActive ? "text-accent" : "text-muted")} />
                 {item.name}
+                {"count" in item && item.count !== undefined && item.count > 0 && (
+                  <span className="app-badge ml-auto" data-testid={`count:${item.path}`}>
+                    {item.count}
+                  </span>
+                )}
               </Link>
             );
           })}

@@ -511,7 +511,9 @@
       "removeMissingConfirm": "要移除「{{name}}」的紀錄、Preset 和標籤嗎？",
       "batchNote": "{{count}} 個 Git Repo Skill 的檔案會留在 repo。",
       "repoMissing": "Repo 遺失",
-      "repoMissingHint": "請到 Git Repo 重新關聯或忘記 {{repo}}"
+      "repoMissingHint": "請到 Git Repo 重新關聯或忘記 {{repo}}",
+      "uncommitted": "未提交",
+      "uncommittedHint": "開啟 Git Repo"
     }
   },
   "gitRepos": {
@@ -558,8 +560,10 @@
       "upstreamGone": "Upstream 已刪除",
       "noUpstream": "沒有 upstream",
       "notFetched": "尚未 fetch",
-      "synced": "已同步"
-    }
+      "synced": "已同步",
+      "offDefault": "不在 {{branch}}"
+    },
+    "usedBy": "使用中：{{names}}"
   },
   "install": {
     "title": "安裝 Skill",

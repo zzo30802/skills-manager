@@ -396,6 +396,15 @@ export interface LibraryRepoStatus {
   fetch_error: string | null;
   /** Why the status could not be read; the other fields mean nothing then. */
   error: string | null;
+  /** Recorded but gone from the library; nothing else is filled in. */
+  missing: boolean;
+  /** The branch the remote's HEAD points at; null when the clone does not know it. */
+  default_branch: string | null;
+  /** The skills of this clone with changes not committed. */
+  changed_skill_ids: string[];
+  /** Off the default branch only: the projects using this clone, and whether an agent does globally. */
+  used_by: string[];
+  used_globally: boolean;
 }
 
 export const listLibraryRepoStatus = () =>

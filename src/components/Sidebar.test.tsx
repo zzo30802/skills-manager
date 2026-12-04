@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { Sidebar } from "./Sidebar";
+import type { LibraryRepoStatus } from "../lib/tauri";
+
+const app = vi.hoisted(() => ({ repoStatuses: [] as Partial<LibraryRepoStatus>[] }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../lib/tauri", () => ({ getSettings: vi.fn() }));
@@ -11,6 +14,7 @@ vi.mock("../context/AppContext", () => ({
   useApp: () =>
     new Proxy({} as Record<string, unknown>, {
       get: (_, key) => {
+        if (key === "repoStatuses") return app.repoStatuses;
         if (["presets", "tools", "projects", "managedSkills"].includes(String(key))) return [];
         if (["activePreset", "viewedPreset"].includes(String(key))) return null;
         return () => {};
@@ -28,5 +32,20 @@ describe("Sidebar", () => {
     expect(html).toContain('href="/my-skills"');
     expect(html).not.toContain("/backup");
     expect(html.indexOf('href="/git-repos"')).toBeGreaterThan(html.indexOf('href="/my-skills"'));
+  });
+
+  const render = () =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    );
+  const clean = { missing: false, error: null, operation: null, conflicts: 0, uncommitted: 0, unpushed: 0, behind: 0 };
+
+  it("counts the Git repos needing something done, and shows nothing when none does", () => {
+    app.repoStatuses = [clean, { ...clean, uncommitted: 2, unpushed: 1 }, { ...clean, missing: true }];
+    expect(render()).toMatch(/data-testid="count:\/git-repos">2</);
+    app.repoStatuses = [clean, { ...clean, fetch_error: "offline" } as Partial<LibraryRepoStatus>];
+    expect(render()).not.toContain("count:/git-repos");
   });
 });

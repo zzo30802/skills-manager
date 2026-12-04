@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MySkills } from "./MySkills";
+import type { LibraryRepoStatus, ManagedSkill } from "../lib/tauri";
+
+const view = vi.hoisted(() => ({ mode: "grid" }));
+const app = vi.hoisted(() => ({
+  managedSkills: [] as ManagedSkill[],
+  repoStatuses: [] as Partial<LibraryRepoStatus>[],
+}));
+
+// Any call the page makes on load resolves to nothing.
+vi.mock("../lib/tauri", () =>
+  new Proxy({}, { get: (_, key) => (key === "then" ? undefined : vi.fn().mockResolvedValue(null)) })
+);
+vi.mock("../hooks/useSkillViewMode", () => ({
+  useSkillViewMode: () => [view.mode, vi.fn(), false, vi.fn()],
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("react-i18next", () => {
+  const t = (key: string) => key;
+  return { useTranslation: () => ({ t, i18n: { language: "en" } }) };
+});
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }));
+vi.mock("../context/AppContext", () => ({
+  useApp: () =>
+    new Proxy(app as Record<string, unknown>, {
+      get: (target, key) => {
+        if (key in target) return target[key as string];
+        if (["presets", "tools", "projects"].includes(String(key))) return [];
+        if (["viewedPreset", "activePreset", "detailSkillId"].includes(String(key))) return null;
+        return vi.fn().mockResolvedValue(undefined);
+      },
+    }),
+}));
+
+const skill = (id: string): ManagedSkill =>
+  ({
+    id,
+    name: id,
+    description: null,
+    source_type: "repo",
+    source_ref: null,
+    source_subpath: id,
+    source_branch: "main",
+    central_path: `/lib/skills/ios/${id}`,
+    status: "ok",
+    update_status: "local_only",
+    targets: [],
+    tags: [],
+    preset_ids: [],
+    enabled_tools: [],
+    created_at: 0,
+    updated_at: 0,
+  }) as unknown as ManagedSkill;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  app.managedSkills = [skill("edited"), skill("clean")];
+  app.repoStatuses = [{ rel_path: "ios", changed_skill_ids: ["edited"] }];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render() {
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/my-skills"]}>
+        <Routes>
+          <Route path="/my-skills" element={<MySkills />} />
+          <Route path="/git-repos" element={<p>git repos page</p>} />
+        </Routes>
+      </MemoryRouter>
+    )
+  );
+}
+
+const markers = () =>
+  [...container.querySelectorAll("button")].filter((b) => b.textContent === "mySkills.repo.uncommitted");
+
+describe("MySkills", () => {
+  it.each(["grid", "list"])("marks the skills with changes not committed, in the %s view, and opens Git Repos", async (mode) => {
+    view.mode = mode;
+    await render();
+    expect(container.textContent).toContain("edited");
+    expect(markers()).toHaveLength(1);
+    // The nearest element around the marker that names a skill is its card.
+    let card: HTMLElement | null = markers()[0];
+    while (card && !/edited|clean/.test(card.textContent ?? "")) card = card.parentElement;
+    expect(card?.textContent).toContain("edited");
+    expect(card?.textContent).not.toContain("clean");
+    await act(async () => markers()[0].click());
+    expect(container.textContent).toContain("git repos page");
+  });
+});

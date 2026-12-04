@@ -145,23 +145,37 @@ fn linked_workspace_agent_name(rec: &ProjectRecord) -> String {
         .unwrap_or_else(|| rec.name.clone())
 }
 
-/// Every skills folder of every registered project, enabled and disabled:
-/// everywhere a project deployment of a library skill can be.
-pub(crate) fn all_project_skill_roots(store: &SkillStore) -> anyhow::Result<Vec<PathBuf>> {
+/// Each registered project with its skills folders, enabled and disabled:
+/// everywhere a deployment to it can be.
+pub(crate) fn project_skill_roots(
+    store: &SkillStore,
+) -> anyhow::Result<Vec<(ProjectRecord, Vec<PathBuf>)>> {
     let configs = agent_skill_configs(store);
-    let mut roots = Vec::new();
+    let mut out = Vec::new();
     for rec in store.get_all_projects()? {
+        let mut roots = Vec::new();
         if rec.workspace_type == "linked" {
             roots.push(PathBuf::from(&rec.path));
             roots.extend(rec.disabled_path.as_ref().map(PathBuf::from));
-            continue;
+        } else {
+            for config in &configs {
+                let project = Path::new(&rec.path);
+                roots.push(project.join(&config.relative_skills_dir));
+                roots.push(project.join(format!("{}-disabled", config.relative_skills_dir)));
+            }
         }
-        for config in &configs {
-            let project = Path::new(&rec.path);
-            roots.push(project.join(&config.relative_skills_dir));
-            roots.push(project.join(format!("{}-disabled", config.relative_skills_dir)));
-        }
+        out.push((rec, roots));
     }
+    Ok(out)
+}
+
+/// Every skills folder of every registered project, enabled and disabled:
+/// everywhere a project deployment of a library skill can be.
+pub(crate) fn all_project_skill_roots(store: &SkillStore) -> anyhow::Result<Vec<PathBuf>> {
+    let mut roots: Vec<PathBuf> = project_skill_roots(store)?
+        .into_iter()
+        .flat_map(|(_, roots)| roots)
+        .collect();
     roots.sort();
     roots.dedup();
     Ok(roots)
