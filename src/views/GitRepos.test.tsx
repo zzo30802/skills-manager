@@ -7,7 +7,6 @@ import type { HiddenRepoSkill, LibraryRepo, LibraryRepoStatus, ManagedSkill } fr
 
 const api = vi.hoisted(() => ({
   listLibraryRepos: vi.fn(),
-  listLibraryRepoStatus: vi.fn(),
   fetchLibraryRepos: vi.fn(),
   listHiddenRepoSkills: vi.fn(),
   listIgnoredRepoSkills: vi.fn(),
@@ -20,6 +19,8 @@ const api = vi.hoisted(() => ({
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
   refreshManagedSkills: vi.fn().mockResolvedValue(undefined),
+  repoStatuses: [] as LibraryRepoStatus[],
+  refreshRepoStatus: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Keys come back with their values, so a test can see what a label says.
@@ -77,8 +78,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.managedSkills = [];
+  app.repoStatuses = [];
   api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
-  api.listLibraryRepoStatus.mockResolvedValue([]);
   api.listHiddenRepoSkills.mockResolvedValue([]);
   api.listIgnoredRepoSkills.mockResolvedValue([]);
   container = document.createElement("div");
@@ -180,10 +181,7 @@ describe("GitRepos", () => {
 
   it("shows each clone's own status", async () => {
     api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("android-skills")]);
-    api.listLibraryRepoStatus.mockResolvedValue([
-      status({ rel_path: "android-skills" }),
-      status({ uncommitted: 2, unpushed: 1 }),
-    ]);
+    app.repoStatuses = [status({ rel_path: "android-skills" }), status({ uncommitted: 2, unpushed: 1 })];
     await render();
     const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
     expect(row("skills-ios")).toContain('gitRepos.status.uncommitted{"count":2}');
@@ -193,7 +191,7 @@ describe("GitRepos", () => {
   });
 
   it("shows why a fetch failed and when one last worked", async () => {
-    api.listLibraryRepoStatus.mockResolvedValue([status({ fetch_error: "could not resolve host" })]);
+    app.repoStatuses = [status({ fetch_error: "could not resolve host" })];
     await render();
     expect(container.textContent).toContain("could not resolve host");
     expect(container.textContent).toContain("gitRepos.lastFetched");
@@ -201,7 +199,7 @@ describe("GitRepos", () => {
   });
 
   it("shows why a clone cannot be read", async () => {
-    api.listLibraryRepoStatus.mockResolvedValue([status({ error: "not a git repository" })]);
+    app.repoStatuses = [status({ error: "not a git repository" })];
     await render();
     expect(container.textContent).toContain("gitRepos.status.unreadable");
     expect(container.textContent).toContain("not a git repository");
@@ -209,11 +207,21 @@ describe("GitRepos", () => {
 
   it("scans and fetches on Refresh", async () => {
     api.rescanLibraryRepos.mockResolvedValue({});
-    api.fetchLibraryRepos.mockResolvedValue([]);
+    api.fetchLibraryRepos.mockResolvedValue(true);
     await render();
+    expect(app.refreshRepoStatus).toHaveBeenCalledTimes(1);
+    expect(api.fetchLibraryRepos).not.toHaveBeenCalled();
     await click(buttonWith("gitRepos.refresh"));
     expect(api.rescanLibraryRepos).toHaveBeenCalled();
     expect(api.fetchLibraryRepos).toHaveBeenCalledWith(true);
-    expect(api.listLibraryRepoStatus).toHaveBeenCalledTimes(2);
+    expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists the clones again when their status was read again", async () => {
+    await render();
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("just-cloned")]);
+    app.repoStatuses = [status()];
+    await render();
+    expect(container.textContent).toContain("just-cloned");
   });
 });

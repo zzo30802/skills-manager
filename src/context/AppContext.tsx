@@ -1,9 +1,10 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { AppUpdateInfo, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
+import type { AppUpdateInfo, LibraryRepoStatus, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
 import * as api from "../lib/tauri";
 import { shownSkills } from "../lib/repoSkill";
+import { useRepoStatus } from "../hooks/useRepoStatus";
 import i18n from "../i18n";
 import { applyTextSize } from "../lib/textScale";
 import { toast } from "sonner";
@@ -17,6 +18,8 @@ interface AppState {
   tools: ToolInfo[];
   managedSkills: ManagedSkill[];
   projects: Project[];
+  /** The git status of each clone in the library. */
+  repoStatuses: LibraryRepoStatus[];
   loading: boolean;
   appError: string | null;
   helpOpen: boolean;
@@ -30,6 +33,8 @@ interface AppState {
   refreshTools: () => Promise<void>;
   refreshManagedSkills: () => Promise<void>;
   refreshProjects: () => Promise<void>;
+  /** Re-read `repoStatuses`, without fetching. */
+  refreshRepoStatus: () => Promise<void>;
   setViewedPresetId: (id: string) => void;
   applyPresetToDefault: (id: string) => Promise<void>;
   clearAppError: () => void;
@@ -144,6 +149,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshProjects();
   }, [setTranslatedError, refreshProjects]);
 
+  const { repoStatuses, refreshRepoStatus } = useRepoStatus(refreshManagedSkills);
+
   const refreshAppData = useCallback(async () => {
     setLoading(true);
     await Promise.all([refreshPresets(), refreshTools(), refreshManagedSkills(), refreshProjects()]);
@@ -242,7 +249,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           .catch((error) => {
             console.error("Failed to rescan library repositories:", error);
           })
-          .then(() => refreshAppData())
+          // Status only, no fetch: a file change must never lead to one.
+          .then(() => Promise.all([refreshAppData(), refreshRepoStatus()]))
           .catch((error) => {
             console.error("Failed to refresh after filesystem change:", error);
           });
@@ -259,7 +267,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           console.error("Failed to unlisten app-files-changed:", error);
         });
     };
-  }, [refreshAppData]);
+  }, [refreshAppData, refreshRepoStatus]);
 
   const notifyUpdatableSkills = useCallback((skills: ManagedSkill[]) => {
     const updatable = skills
@@ -457,6 +465,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         tools,
         managedSkills,
         projects,
+        repoStatuses,
         loading,
         appError,
         helpOpen,
@@ -468,6 +477,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshTools,
         refreshManagedSkills,
         refreshProjects,
+        refreshRepoStatus,
         setViewedPresetId,
         applyPresetToDefault: handleApplyPresetToDefault,
         clearAppError: () => setAppError(null),

@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import * as api from "../lib/tauri";
+import type { LibraryRepoStatus, RepoSyncReport } from "../lib/tauri";
+
+/** Whether a scan of the library's clones changed a skill record. */
+function recordsChanged(report: RepoSyncReport): boolean {
+  const { added, converted, updated, missing, repo_missing, restored, cleared } = report;
+  return added + converted + updated + missing + repo_missing + restored + cleared > 0;
+}
+
+/**
+ * The git status of the clones in the library, kept current: fetched at
+ * launch, scanned (and fetched when due) when the window gets focus, and
+ * re-read by the caller after a file change. Fetching is only ever started by
+ * those two events and the Refresh button, never by a status change: a fetch
+ * writes inside `.git`, so a refresh that fetched could feed itself.
+ */
+export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
+  const [repoStatuses, setRepoStatuses] = useState<LibraryRepoStatus[]>([]);
+  const latestRead = useRef(0);
+  const shownRead = useRef(0);
+  const launched = useRef(false);
+  const scanning = useRef(false);
+  const fetching = useRef(false);
+
+  const refreshRepoStatus = useCallback(async () => {
+    const read = ++latestRead.current;
+    const statuses = await api.listLibraryRepoStatus();
+    // Reads can finish out of order; an older one must not win.
+    if (read < shownRead.current) return;
+    shownRead.current = read;
+    setRepoStatuses(statuses);
+  }, []);
+
+  const fetchInBackground = useCallback(
+    async (force: boolean) => {
+      if (fetching.current) return;
+      fetching.current = true;
+      try {
+        if (await api.fetchLibraryRepos(force)) await refreshRepoStatus();
+      } catch (error) {
+        console.error("Failed to fetch library repositories:", error);
+      } finally {
+        fetching.current = false;
+      }
+    },
+    [refreshRepoStatus]
+  );
+
+  const readInBackground = useCallback(
+    () =>
+      refreshRepoStatus().catch((error) => {
+        console.error("Failed to read the status of library repositories:", error);
+      }),
+    [refreshRepoStatus]
+  );
+
+  useEffect(() => {
+    if (launched.current) return;
+    launched.current = true;
+    void readInBackground();
+    void fetchInBackground(true);
+  }, [fetchInBackground, readInBackground]);
+
+  useEffect(() => {
+    const onFocus = async () => {
+      if (scanning.current) return;
+      scanning.current = true;
+      try {
+        // A commit, push or deleted branch only changes `.git`, which the file
+        // watcher ignores.
+        const report = await api.rescanLibraryRepos();
+        if (recordsChanged(report)) await onRecordsChanged();
+      } catch (error) {
+        console.error("Failed to rescan library repositories:", error);
+      } finally {
+        scanning.current = false;
+      }
+      await readInBackground();
+      await fetchInBackground(false);
+    };
+    const unlistenPromise = listen("tauri://focus", () => void onFocus());
+    return () => {
+      unlistenPromise
+        .then((unlisten) => unlisten())
+        .catch((error) => {
+          console.error("Failed to unlisten tauri://focus:", error);
+        });
+    };
+  }, [onRecordsChanged, readInBackground, fetchInBackground]);
+
+  return { repoStatuses, refreshRepoStatus };
+}

@@ -401,9 +401,9 @@ export interface LibraryRepoStatus {
 export const listLibraryRepoStatus = () =>
   invoke<LibraryRepoStatus[]>("list_library_repo_status");
 
-/** Fetch the clones (without `force`, not again within ten minutes), then their status. */
+/** Fetch the clones (without `force`, not again within ten minutes); resolves to whether any was tried. */
 export const fetchLibraryRepos = (force: boolean) =>
-  invoke<LibraryRepoStatus[]>("fetch_library_repos", { force });
+  invoke<boolean>("fetch_library_repos", { force });
 
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>

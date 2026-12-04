@@ -973,18 +973,17 @@ pub async fn list_library_repo_status(
         .await?
 }
 
-/// Fetch the clones in the library, then their status. Without `force`, one
-/// tried in the last ten minutes is not fetched again. A failed fetch is part
-/// of the status, not an error here.
+/// Fetch the clones in the library; `true` when any was tried. Without
+/// `force`, one tried in the last ten minutes is not fetched again. A failed
+/// fetch is part of the status, not an error here.
 #[tauri::command]
 pub async fn fetch_library_repos(
     force: bool,
     store: State<'_, Arc<SkillStore>>,
-) -> Result<Vec<crate::core::repo_status::RepoStatus>, AppError> {
+) -> Result<bool, AppError> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::core::repo_fetch::fetch_all(&store, force).map_err(AppError::io)?;
-        Ok(crate::core::repo_status::list_status(&store))
+        crate::core::repo_fetch::fetch_all(&store, force).map_err(AppError::io)
     })
     .await?
 }

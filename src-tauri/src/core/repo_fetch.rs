@@ -185,11 +185,12 @@ static FETCHING: Mutex<()> = Mutex::new(());
 /// Fetch every clone in the library that is on disk and has a remote, at the
 /// same time. Without `force`, one tried in the last ten minutes is left
 /// alone. A failed fetch is recorded, keeping when one last succeeded.
-pub fn fetch_all(store: &SkillStore, force: bool) -> Result<()> {
+/// Returns whether any clone was tried.
+pub fn fetch_all(store: &SkillStore, force: bool) -> Result<bool> {
     fetch_all_within(store, force, FETCH_TIMEOUT)
 }
 
-fn fetch_all_within(store: &SkillStore, force: bool, timeout: Duration) -> Result<()> {
+fn fetch_all_within(store: &SkillStore, force: bool, timeout: Duration) -> Result<bool> {
     // One at a time; a second caller then finds the clones freshly fetched.
     let _running = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
     let library = central_repo::skills_dir();
@@ -231,6 +232,7 @@ fn fetch_all_within(store: &SkillStore, force: bool, timeout: Duration) -> Resul
         .filter(|(rel, _)| repos.contains(rel))
         .map(|(rel, record)| (rel.clone(), record.clone()))
         .collect();
+    let mut tried = false;
     let done = chrono::Utc::now().timestamp_millis();
     for (rel, result) in results {
         let last_success = before.get(&rel).and_then(|record| record.succeeded_at);
@@ -242,6 +244,7 @@ fn fetch_all_within(store: &SkillStore, force: bool, timeout: Duration) -> Resul
             }
             Err(err) => (last_success, Some(format!("{err:#}"))),
         };
+        tried = true;
         state.insert(
             rel,
             FetchRecord {
@@ -254,7 +257,7 @@ fn fetch_all_within(store: &SkillStore, force: bool, timeout: Duration) -> Resul
     if state != before {
         store.set_setting(STATE_SETTING, &serde_json::to_string(&state)?)?;
     }
-    Ok(())
+    Ok(tried)
 }
 
 #[cfg(all(test, unix))]
@@ -403,9 +406,9 @@ mod tests {
         fetch_all(&env.store, false).unwrap();
         env.push("ios", "1.txt");
         env.age("ios", 9);
-        fetch_all(&env.store, false).unwrap();
+        assert!(!fetch_all(&env.store, false).unwrap(), "none was due");
         assert_eq!(env.status("ios").behind, Some(0), "nine minutes");
-        fetch_all(&env.store, true).unwrap();
+        assert!(fetch_all(&env.store, true).unwrap());
         assert_eq!(env.status("ios").behind, Some(1), "forced");
         env.push("ios", "2.txt");
         env.age("ios", 11);
@@ -426,7 +429,7 @@ mod tests {
         let first = env.status("ios").fetched_at;
         fs::rename(env.remote("ios"), env.tmp.path().join("away")).unwrap();
         env.push("android", "new.txt");
-        fetch_all(&env.store, true).unwrap();
+        assert!(fetch_all(&env.store, true).unwrap(), "failing is trying");
         let status = env.status("ios");
         assert_eq!(status.fetched_at, first);
         assert!(status.fetch_error.is_some());
@@ -464,7 +467,7 @@ mod tests {
             &["init", "-q", "-b", "main", "local"],
         );
         env.scan();
-        fetch_all(&env.store, true).unwrap();
+        assert!(!fetch_all(&env.store, true).unwrap());
         assert!(read_state(&env.store).is_empty());
         assert_eq!(env.status("local").fetch_error, None);
     }

@@ -10,7 +10,6 @@ import type {
   HiddenRepoSkill,
   IgnoredRepoSkill,
   LibraryRepo,
-  LibraryRepoStatus,
   SkillRef,
 } from "../lib/tauri";
 import { cn } from "../utils";
@@ -51,9 +50,8 @@ const BADGE_TONE: Record<RepoBadgeTone, string> = {
  */
 export function GitRepos() {
   const { t } = useTranslation();
-  const { managedSkills, refreshManagedSkills } = useApp();
+  const { managedSkills, refreshManagedSkills, repoStatuses, refreshRepoStatus } = useApp();
   const [repos, setRepos] = useState<LibraryRepo[]>([]);
-  const [statuses, setStatuses] = useState<LibraryRepoStatus[]>([]);
   const [hidden, setHidden] = useState<HiddenRepoSkill[]>([]);
   const [ignored, setIgnored] = useState<IgnoredRepoSkill[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -62,14 +60,12 @@ export function GitRepos() {
 
   const load = useCallback(async () => {
     try {
-      const [nextRepos, nextStatuses, nextHidden, nextIgnored] = await Promise.all([
+      const [nextRepos, nextHidden, nextIgnored] = await Promise.all([
         api.listLibraryRepos(),
-        api.listLibraryRepoStatus(),
         api.listHiddenRepoSkills(),
         api.listIgnoredRepoSkills(),
       ]);
       setRepos(nextRepos);
-      setStatuses(nextStatuses);
       setHidden(nextHidden);
       setIgnored(nextIgnored);
     } catch (error: unknown) {
@@ -77,16 +73,24 @@ export function GitRepos() {
     }
   }, [t]);
 
+  // A new status means the clones were just looked at again, so what is listed
+  // here may have changed with them.
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, repoStatuses]);
+
+  useEffect(() => {
+    refreshRepoStatus().catch((error: unknown) => {
+      toast.error(getErrorMessage(error, t("common.error")));
+    });
+  }, [refreshRepoStatus, t]);
 
   const run = async (key: string, action: () => Promise<string | undefined>) => {
     setBusy(key);
     try {
       const success = await action();
       if (success) toast.success(success);
-      await Promise.all([load(), refreshManagedSkills()]);
+      await Promise.all([load(), refreshRepoStatus(), refreshManagedSkills()]);
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
     } finally {
@@ -176,7 +180,7 @@ export function GitRepos() {
           repos.map((repo) => {
             const repoHidden = hiddenByRepo.get(repo.rel_path) ?? [];
             const open = expanded.has(repo.rel_path);
-            const status = statuses.find((s) => s.rel_path === repo.rel_path);
+            const status = repoStatuses.find((s) => s.rel_path === repo.rel_path);
             const problem = status?.error ?? status?.fetch_error;
             return (
               <div key={repo.rel_path} className="px-5 py-2.5" data-testid={`repo:${repo.rel_path}`}>
