@@ -24,6 +24,9 @@ pub struct SyncHealthDto {
     pub center_newer: usize,
     pub diverged: usize,
     pub project_only: usize,
+    /// Folders of their own named like a Git repo skill (see
+    /// [`project_skill_status`]).
+    pub not_linked: usize,
 }
 
 #[derive(Serialize, Debug)]
@@ -294,7 +297,7 @@ fn project_to_dto(
 
     for skill in &skills {
         let matched = find_best_center_match(skill, all_managed);
-        let status = classify_sync_status(skill, matched);
+        let status = project_skill_status(skill, matched);
         let key = skill.relative_path.to_lowercase();
         let existing = grouped_statuses
             .entry(key)
@@ -312,6 +315,7 @@ fn project_to_dto(
             "project_newer" => health.project_newer += 1,
             "center_newer" => health.center_newer += 1,
             "diverged" => health.diverged += 1,
+            "not_linked" => health.not_linked += 1,
             _ => health.project_only += 1,
         }
     }
@@ -335,6 +339,7 @@ fn project_to_dto(
 /// copies to a single verdict: the worst one the group carries.
 fn sync_status_priority(status: &str) -> u8 {
     match status {
+        "not_linked" => 6,
         "diverged" => 5,
         "project_newer" => 4,
         "center_newer" => 3,
@@ -708,6 +713,32 @@ pub(crate) fn classify_sync_status(
     }
 }
 
+/// The status the project page shows: [`classify_sync_status`], except for a
+/// folder of its own named like a Git repo skill. Skills from a clone are
+/// deployed as links, so such a folder is either an old copy of that skill
+/// or another skill that happens to share its name; "project newer" or
+/// "diverged" would claim the first. It reads as `not_linked`.
+pub(crate) fn project_skill_status(
+    skill: &project_scanner::ProjectSkillInfo,
+    matched: Option<&SkillRecord>,
+) -> String {
+    match matched {
+        Some(managed) if is_unlinked_copy_of_repo_skill(skill, managed) => "not_linked".to_string(),
+        _ => classify_sync_status(skill, matched),
+    }
+}
+
+pub(crate) fn is_unlinked_copy_of_repo_skill(
+    skill: &project_scanner::ProjectSkillInfo,
+    managed: &SkillRecord,
+) -> bool {
+    let central = Path::new(&managed.central_path);
+    std::fs::symlink_metadata(&skill.path).is_ok_and(|meta| meta.is_dir())
+        && sync_engine::target_dir_name(central, &managed.name)
+            .eq_ignore_ascii_case(&skill.dir_name)
+        && crate::core::repo_library::is_inside_repo(central)
+}
+
 static GET_PROJECTS_FIRST_CALL: AtomicBool = AtomicBool::new(true);
 
 #[tauri::command]
@@ -1029,7 +1060,7 @@ pub fn get_project_skills_internal(
             .as_ref()
             .and_then(|skill_id| tags_map.get(skill_id).cloned())
             .unwrap_or_default();
-        skill.sync_status = classify_sync_status(skill, matched);
+        skill.sync_status = project_skill_status(skill, matched);
     }
 
     Ok(skills)
@@ -1355,7 +1386,8 @@ pub fn export_skill_to_project_internal(
         return Err(AppError::invalid_input(match &occupied.occupied_by {
             Some(other) => format!(
                 "Cannot add \"{}\" for agent {}: {} already holds the library skill {other}. \
-                 Two skills whose folders share a name cannot be deployed to one agent folder.",
+                 Two skills whose folders share a name cannot be deployed to one agent folder; \
+                 to use both, rename one of them.",
                 skill.name, occupied.agent, occupied.path
             ),
             None => format!(
@@ -1903,7 +1935,8 @@ pub fn project_deploy_conflicts(plan: &[ProjectDeployTarget]) -> Option<AppError
             reason: match &target.occupied_by {
                 Some(other) => format!(
                     "already holds the library skill {other}; two skills whose folders share \
-                     a name cannot be deployed to one agent folder"
+                     a name cannot be deployed to one agent folder; to use both, rename one of \
+                     them"
                 ),
                 None => "exists and is not this library skill".to_string(),
             },
@@ -3917,10 +3950,12 @@ mod project_plan_tests {
         let refusal = project_deploy_conflicts(&plan).unwrap();
         let reason = &refusal.details.as_ref().unwrap().conflicts[0].reason;
         assert!(reason.contains("share a name"), "{reason}");
+        assert!(reason.contains("rename one of them"), "{reason}");
         let _ = apply_project_deploy(&fx.store, &plan);
         // The app's "add to project" says which skill is in the way.
         let err = export_skill_to_project_internal(&fx.store, android.id.clone(), fx.project_id.clone(), None).unwrap_err();
         assert!(err.message.contains("already holds the library skill") && err.message.contains("skills-ios/review"), "{err}");
+        assert!(err.message.contains("rename one of them"), "{err}");
         assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path), "still the first skill");
     }
 
@@ -3965,6 +4000,7 @@ mod project_plan_tests {
         );
         let err = second.unwrap_err();
         assert!(err.message.contains("already holds the library skill \"review\""), "{err}");
+        assert!(err.message.contains("rename one of them"), "{err}");
         assert!(err.message.contains("skills-ios/review"), "{err}");
         assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&ios.central_path), "still the first skill");
     }

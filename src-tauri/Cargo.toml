@@ -61,5 +61,9 @@ clap = { version = "4.5", features = ["derive"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Moves a project's copy of a skill to the Trash when it is replaced by a link.
+[target.'cfg(target_os = "macos")'.dependencies]
+trash = { version = "5.4", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 junction = "2"

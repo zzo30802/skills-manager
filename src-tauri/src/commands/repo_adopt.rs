@@ -1,6 +1,10 @@
 //! "Add to Git Repo": move a skill that exists only in a project into one of
 //! the user's clones in the library, and leave a link where it was (GNU Stow's
 //! `--adopt`). The app never commits; the new folder shows as uncommitted.
+//!
+//! Also "Replace with link", for a project folder of its own named like a Git
+//! repo skill: the folder goes to the Trash and a link to the skill takes its
+//! place.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -9,8 +13,8 @@ use tauri::State;
 
 use crate::commands::projects::{
     ProjectDeployState, agent_skill_configs, apply_project_deploy, ensure_safe_skill_relative_path,
-    ensure_workspace_path_exists, find_best_center_match, get_project_record, map_to_group_key,
-    plan_project_deploy, read_workspace_skills,
+    ensure_workspace_path_exists, find_best_center_match, get_project_record,
+    is_unlinked_copy_of_repo_skill, map_to_group_key, plan_project_deploy, read_workspace_skills,
 };
 use crate::core::audit_log::AuditDraft;
 use crate::core::error::AppError;
@@ -508,6 +512,119 @@ fn move_in(
         central_path: record.central_path,
         leftovers,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Where tests send what would go to the Trash, so a run never fills the
+    /// user's real one.
+    static TEST_TRASH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Move `path` to the Trash, where Finder's "Put Back" returns it.
+fn move_to_trash(path: &Path) -> Result<(), AppError> {
+    #[cfg(test)]
+    {
+        let trash = TEST_TRASH
+            .with(|dir| dir.borrow().clone())
+            .ok_or_else(|| AppError::io("no test trash set"))?;
+        std::fs::rename(path, trash.join(path.file_name().unwrap_or_default()))?;
+        Ok(())
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        trash::delete(path).map_err(|err| {
+            AppError::io(format!(
+                "Cannot move {} to the Trash: {err}",
+                path.display()
+            ))
+        })
+    }
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    {
+        Err(AppError::invalid_input(format!(
+            "Cannot move {} to the Trash on this system",
+            path.display()
+        )))
+    }
+}
+
+/// Replace the project's own folder for `agent`, named like a Git repo skill,
+/// with a link to that skill. The folder goes to the Trash first, so nothing
+/// is lost if the user picked the wrong one. Returns the link.
+pub fn replace_copy_with_link_internal(
+    store: &SkillStore,
+    project_id: &str,
+    skill_relative_path: &str,
+    agent: &str,
+) -> Result<String, AppError> {
+    ensure_safe_skill_relative_path(skill_relative_path)?;
+    let project = get_project_record(store, project_id)?;
+    ensure_workspace_path_exists(&project)?;
+    let _lock =
+        RepoLock::acquire_foreground("replace project copy with link").map_err(AppError::io)?;
+    let copy = copies_of(store, &project, skill_relative_path)?
+        .into_iter()
+        .find(|copy| copy.agent == agent)
+        .ok_or_else(|| AppError::not_found(format!("No copy for agent {agent}")))?;
+    let library = store.get_all_skills().map_err(AppError::db)?;
+    let skill = find_best_center_match(&copy, &library)
+        .filter(|skill| is_unlinked_copy_of_repo_skill(&copy, skill))
+        .ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "{} is not a folder named like a Git repo skill",
+                copy.path
+            ))
+        })?;
+    let central = PathBuf::from(&skill.central_path);
+    if !central.is_dir() {
+        return Err(AppError::not_found(format!(
+            "{} is missing",
+            central.display()
+        )));
+    }
+    let original = PathBuf::from(&copy.path);
+    let link = original
+        .parent()
+        .ok_or_else(|| AppError::invalid_input("The skill folder has no parent"))?
+        .join(sync_engine::target_dir_name(&central, &skill.name));
+
+    crate::core::file_watcher::mute_self_writes(&original);
+    move_to_trash(&original)?;
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&central, &link);
+    #[cfg(not(unix))]
+    let linked: std::io::Result<()> = Err(std::io::Error::other("links need a Unix system"));
+    if let Err(err) = linked {
+        return Err(AppError::io(format!(
+            "{} is in the Trash, but the link could not be made: {err}. Put it back from the Trash.",
+            original.display()
+        )));
+    }
+    store.log_audit(
+        AuditDraft::new("deploy")
+            .skill(skill.id.clone(), skill.name.clone())
+            .detail(format!(
+                "replaced the project's own folder {} with a link; the folder is in the Trash",
+                original.display()
+            ))
+            .ok(),
+    );
+    Ok(link.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn replace_project_copy_with_link(
+    store: State<'_, Arc<SkillStore>>,
+    project_id: String,
+    skill_relative_path: String,
+    agent: String,
+) -> Result<String, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        replace_copy_with_link_internal(&store, &project_id, &skill_relative_path, &agent)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1034,5 +1151,174 @@ mod tests {
             vec![original.to_string_lossy().to_string()]
         );
         let _ = &fx.tmp;
+    }
+
+    fn statuses(fx: &Fx) -> Vec<(String, String, String)> {
+        let mut out: Vec<(String, String, String)> =
+            crate::commands::projects::get_project_skills_internal(
+                &fx.store,
+                fx.project_id.clone(),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.dir_name, s.agent, s.sync_status))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn not_linked_count(fx: &Fx) -> usize {
+        crate::commands::projects::get_projects_internal(&fx.store)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == fx.project_id)
+            .unwrap()
+            .sync_health
+            .not_linked
+    }
+
+    /// `.claude/skills/review` linked to the clone's `review`, and a folder
+    /// of its own at `.cursor/skills/review`.
+    fn linked_and_own(fx: &Fx) -> (PathBuf, PathBuf) {
+        let ios = fx.clone("ios", &["review"]);
+        fs::create_dir_all(fx.project.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(ios.join("review"), fx.project.join(".claude/skills/review"))
+            .unwrap();
+        let own = fx.project_skill(".cursor/skills", "review", "something else");
+        (ios.join("review"), own)
+    }
+
+    fn with_trash(fx: &Fx) -> PathBuf {
+        let trash = fx.tmp.path().join("Trash");
+        fs::create_dir_all(&trash).unwrap();
+        TEST_TRASH.with(|dir| *dir.borrow_mut() = Some(trash.clone()));
+        trash
+    }
+
+    #[test]
+    fn a_folder_of_its_own_named_like_a_repo_skill_reads_as_not_linked() {
+        let fx = Fx::new();
+        linked_and_own(&fx);
+        assert_eq!(
+            statuses(&fx),
+            vec![
+                ("review".into(), "claude_code".into(), "in_sync".into()),
+                ("review".into(), "cursor".into(), "not_linked".into()),
+            ]
+        );
+        assert_eq!(not_linked_count(&fx), 1);
+    }
+
+    #[test]
+    fn an_identical_folder_of_its_own_is_not_linked_either() {
+        let fx = Fx::new();
+        let ios = fx.clone("ios", &["review"]);
+        crate::core::central_repo::copy_dir_recursive(
+            &ios.join("review"),
+            &fx.project.join(".claude/skills/review"),
+        )
+        .unwrap();
+        assert_eq!(
+            statuses(&fx),
+            vec![("review".into(), "claude_code".into(), "not_linked".into())]
+        );
+    }
+
+    #[test]
+    fn copies_of_skills_outside_a_repo_and_differently_named_copies_keep_their_status() {
+        let fx = Fx::new();
+        let ios = fx.clone("ios", &["review"]);
+        // Same content as the repo skill, under another name: matched by hash.
+        crate::core::central_repo::copy_dir_recursive(
+            &ios.join("review"),
+            &fx.project.join(".claude/skills/my-review"),
+        )
+        .unwrap();
+        // A library skill that is not in a clone, and a copy of it.
+        let local = central_repo::skills_dir().join("local");
+        write_skill(&local, "local");
+        let mut record = fx.record_at(&ios.join("review")).unwrap();
+        record.id = "local-id".into();
+        record.name = "local".into();
+        record.central_path = local.to_string_lossy().to_string();
+        record.source_type = "local".into();
+        record.content_hash = None;
+        fx.store.upsert_skill(&record).unwrap();
+        fx.project_skill(".claude/skills", "local", "edited");
+        let found = statuses(&fx);
+        assert!(
+            found.iter().all(|(_, _, status)| status != "not_linked"),
+            "{found:?}"
+        );
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(not_linked_count(&fx), 0);
+    }
+
+    #[test]
+    fn replace_with_link_sends_the_folder_to_the_trash_and_links_the_repo_skill() {
+        let fx = Fx::new();
+        let (central, own) = linked_and_own(&fx);
+        let trash = with_trash(&fx);
+        let link =
+            replace_copy_with_link_internal(&fx.store, &fx.project_id, "review", "cursor").unwrap();
+        assert_eq!(link, own.to_string_lossy());
+        assert!(is_link_to(&own, &central));
+        let trashed = trash.join("review");
+        assert!(
+            fs::read_to_string(trashed.join("SKILL.md"))
+                .unwrap()
+                .contains("something else")
+        );
+        assert!(trashed.join("notes.md").is_file());
+        assert_eq!(
+            statuses(&fx),
+            vec![
+                ("review".into(), "claude_code".into(), "in_sync".into()),
+                ("review".into(), "cursor".into(), "in_sync".into()),
+            ]
+        );
+        // Now a link: nothing left to replace.
+        let err = replace_copy_with_link_internal(&fx.store, &fx.project_id, "review", "cursor")
+            .unwrap_err();
+        assert!(err.message.contains("not a folder named like"), "{err}");
+        // The Claude Code link was never touched.
+        assert!(is_link_to(
+            &fx.project.join(".claude/skills/review"),
+            &central
+        ));
+    }
+
+    #[test]
+    fn replace_with_link_keeps_a_disabled_skill_disabled() {
+        let fx = Fx::new();
+        let ios = fx.clone("ios", &["review"]);
+        let own = fx.project_skill(".claude/skills-disabled", "review", "mine");
+        with_trash(&fx);
+        replace_copy_with_link_internal(&fx.store, &fx.project_id, "review", "claude_code")
+            .unwrap();
+        assert!(is_link_to(&own, &ios.join("review")));
+        assert!(fs::symlink_metadata(fx.project.join(".claude/skills/review")).is_err());
+    }
+
+    #[test]
+    fn replace_with_link_refuses_what_is_not_a_folder_named_like_a_repo_skill() {
+        let fx = Fx::new();
+        fx.clone("ios", &["review"]);
+        let trash = with_trash(&fx);
+        let only = fx.project_skill(".claude/skills", "ios-testing", "mine");
+        let err = replace_copy_with_link_internal(
+            &fx.store,
+            &fx.project_id,
+            "ios-testing",
+            "claude_code",
+        )
+        .unwrap_err();
+        assert!(err.message.contains("not a folder named like"), "{err}");
+        assert!(fs::symlink_metadata(&only).unwrap().is_dir());
+        let err =
+            replace_copy_with_link_internal(&fx.store, &fx.project_id, "ios-testing", "cursor")
+                .unwrap_err();
+        assert!(err.message.contains("No copy"), "{err}");
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 0);
     }
 }

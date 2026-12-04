@@ -1133,6 +1133,7 @@ pub fn run() {
             commands::projects::export_skill_to_project,
             commands::repo_adopt::preview_add_to_repo,
             commands::repo_adopt::add_project_skill_to_repo,
+            commands::repo_adopt::replace_project_copy_with_link,
             commands::projects::update_project_skill_to_center,
             commands::projects::update_project_skill_from_center,
             commands::projects::toggle_project_skill,

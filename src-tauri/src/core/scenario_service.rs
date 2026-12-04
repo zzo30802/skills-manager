@@ -1362,7 +1362,7 @@ fn claimed_by_another_skill(
         format!(
             "Refusing to deploy: {} already holds the library skill \"{name}\" ({path}). \
              Two skills whose folders share a name cannot be deployed to one agent folder; \
-             undeploy the other one first.",
+             undeploy the other one first, or rename one of them to use both.",
             target.display()
         ),
         vec![TargetConflictDetail {
