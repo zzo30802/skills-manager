@@ -990,6 +990,53 @@ export const getProjectSkillDocument = (projectId: string, skillRelativePath: st
 export const importProjectSkillToCenter = (projectId: string, skillRelativePath: string, agent: string) =>
   invoke<void>("import_project_skill_to_center", { projectId, skillRelativePath, agent });
 
+export type AddToRepoRefusal =
+  | { code: "in_library" | "not_a_folder" | "has_git" | "same_name"; path: string }
+  | { code: "copies_differ"; paths: string[] };
+
+export interface AddToRepoTarget {
+  /** Relative to the library. */
+  repo: string;
+  /** Relative to the clone, "" for the clone itself; the default first. */
+  folders: string[];
+  /** Folders that already hold something of this name. */
+  taken: string[];
+  whole_repo_skill: boolean;
+}
+
+export interface AddToRepoPreview {
+  name: string;
+  /** Agents with a copy in the project. */
+  agents: string[];
+  refusal: AddToRepoRefusal | null;
+  tracked_by_project: string[];
+  targets: AddToRepoTarget[];
+}
+
+export interface AddToRepoResult {
+  skill_id: string;
+  central_path: string;
+  leftovers: string[];
+}
+
+export const previewAddToRepo = (projectId: string, skillRelativePath: string) =>
+  invoke<AddToRepoPreview>("preview_add_to_repo", { projectId, skillRelativePath });
+
+export const addProjectSkillToRepo = (
+  projectId: string,
+  skillRelativePath: string,
+  repo: string,
+  folder: string,
+  agents: string[]
+) =>
+  invoke<AddToRepoResult>("add_project_skill_to_repo", {
+    projectId,
+    skillRelativePath,
+    repo,
+    folder,
+    agents,
+  });
+
 export const exportSkillToProject = (skillId: string, projectId: string, agents?: string[]) =>
   invoke<void>("export_skill_to_project", { skillId, projectId, agents: agents ?? null });
 

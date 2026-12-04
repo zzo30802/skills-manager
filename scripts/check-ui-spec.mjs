@@ -11,6 +11,7 @@ import path from 'node:path';
 const AGENT_ICON_CELLS = new Set([
   'src/components/AddSkillsSheet.tsx',
   'src/components/AgentControlSetupCard.tsx',
+  'src/components/AddToRepoDialog.tsx',
   'src/components/AgentToggleSection.tsx',
   'src/components/BatchSyncAgentDialog.tsx',
   'src/components/ProjectAgentDots.tsx',

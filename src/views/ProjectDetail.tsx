@@ -24,6 +24,7 @@ import {
   Tag,
   CloudOff,
   FileQuestion,
+  GitBranch,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -51,6 +52,8 @@ import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { useRevealProjectFolder } from "../hooks/useRevealProjectFolder";
 import { AddSkillsSheet } from "../components/AddSkillsSheet";
+import { AddToRepoDialog } from "../components/AddToRepoDialog";
+import { CardActionMenu } from "../components/CardActionMenu";
 const projectLastUsedAgentsKey = (projectId: string) =>
   `project_last_used_export_agents:${projectId}`;
 
@@ -125,7 +128,15 @@ export function ProjectDetail() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { label: revealLabel, reveal: revealProjectFolder } = useRevealProjectFolder();
-  const { projects, presets, managedSkills, refreshManagedSkills, refreshPresets, refreshProjects } = useApp();
+  const {
+    projects,
+    presets,
+    managedSkills,
+    refreshManagedSkills,
+    refreshPresets,
+    refreshProjects,
+    refreshRepoStatus,
+  } = useApp();
   const [skills, setSkills] = useState<ProjectSkill[]>([]);
   const [projectAgentTargets, setProjectAgentTargets] = useState<ProjectAgentTarget[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,6 +150,8 @@ export function ProjectDetail() {
   const [centerDocContent, setCenterDocContent] = useState<string | null>(null);
   const [centerDocLoading, setCenterDocLoading] = useState(false);
   const [updatingCenterSkill, setUpdatingCenterSkill] = useState<string | null>(null);
+  const [addToRepoSkill, setAddToRepoSkill] = useState<ProjectSkillGroup | null>(null);
+  const [menuSkillKey, setMenuSkillKey] = useState<string | null>(null);
   const [updatingProjectSkill, setUpdatingProjectSkill] = useState<string | null>(null);
   const [batchUpdatingCenter, setBatchUpdatingCenter] = useState(false);
   const [batchUpdatingProject, setBatchUpdatingProject] = useState(false);
@@ -592,6 +605,19 @@ export function ProjectDetail() {
     } finally {
       setUpdatingCenterSkill(null);
     }
+  };
+
+  const handleAddedToRepo = async (
+    skill: ProjectSkillGroup,
+    result: api.AddToRepoResult,
+    repo: string
+  ) => {
+    setAddToRepoSkill(null);
+    toast.success(t("project.addToRepo.success", { name: skill.name, repo }));
+    if (result.leftovers.length > 0) {
+      toast.warning(t("project.addToRepo.leftovers", { paths: result.leftovers.join(", ") }));
+    }
+    await Promise.all([refreshManagedSkills(), refreshProjects(), refreshRepoStatus(), loadSkills()]);
   };
 
   const handleUpdateProject = async (skill: ProjectSkillGroup) => {
@@ -1277,6 +1303,42 @@ export function ProjectDetail() {
               skill.status === "diverged";
             const statusMeta = getSyncStatusMeta(t, skill.status);
             const assignedAgents = getAssignedAgents(skill.variants);
+            // A skill only in this project goes into a Git repo; updating the
+            // center would leave it outside version control, so it is tucked
+            // into the menu.
+            const isProjectOnly = skill.status === "project_only";
+            const menuOpen = menuSkillKey === skillKey;
+            const projectOnlyActions = (
+              <>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setAddToRepoSkill(skill); }}
+                  disabled={isUpdatingCenter}
+                  className={cn(
+                    "rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary disabled:opacity-50",
+                    viewMode === "grid" ? "px-2 py-1" : "p-0.5"
+                  )}
+                  title={t("project.addToRepo.title")}
+                  aria-label={t("project.addToRepo.title")}
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                </button>
+                <CardActionMenu
+                  label={t("mySkills.moreActions")}
+                  onOpenChange={(open) => setMenuSkillKey(open ? skillKey : null)}
+                  actions={[
+                    {
+                      key: "update-center",
+                      label: t("project.updateCenter"),
+                      icon: isUpdatingCenter
+                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        : <Upload className="h-3.5 w-3.5" />,
+                      disabled: isUpdatingCenter,
+                      onSelect: () => handleUpdateCenter(skill),
+                    },
+                  ]}
+                />
+              </>
+            );
 
             if (viewMode === "grid") {
               return (
@@ -1284,7 +1346,8 @@ export function ProjectDetail() {
                   key={skillKey}
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col overflow-hidden shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
-                    isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
+                    isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40",
+                    menuOpen && "z-30 overflow-visible"
                   )}
                   onClick={() =>
                     isMultiSelect ? toggleSelect(skillKey) : handleOpenDetail(skill)
@@ -1371,7 +1434,8 @@ export function ProjectDetail() {
                               : null
                           }
                         />
-                        {canUpdateCenter && (
+                        {isProjectOnly && projectOnlyActions}
+                        {canUpdateCenter && !isProjectOnly && (
                           <button
                             onClick={(e) => { e.stopPropagation(); handleUpdateCenter(skill); }}
                             disabled={isUpdatingCenter || isUpdatingProject}
@@ -1437,7 +1501,8 @@ export function ProjectDetail() {
                 key={skillKey}
                 className={cn(
                   "app-panel group flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
-                  isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
+                  isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40",
+                  menuOpen && "relative z-30"
                 )}
                 onClick={() =>
                   isMultiSelect ? toggleSelect(skillKey) : handleOpenDetail(skill)
@@ -1524,8 +1589,14 @@ export function ProjectDetail() {
 
                 {!isMultiSelect && (
                   <>
-                    <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                      {canUpdateCenter && (
+                    <div
+                      className={cn(
+                        "flex shrink-0 items-center gap-1 transition-opacity",
+                        menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      )}
+                    >
+                      {isProjectOnly && projectOnlyActions}
+                      {canUpdateCenter && !isProjectOnly && (
                         <button
                           onClick={(e) => { e.stopPropagation(); handleUpdateCenter(skill); }}
                           disabled={isUpdatingCenter || isUpdatingProject}
@@ -1585,6 +1656,16 @@ export function ProjectDetail() {
             );
           })}
         </div>
+      )}
+
+      {addToRepoSkill && id && (
+        <AddToRepoDialog
+          projectId={id}
+          skillRelativePath={addToRepoSkill.relative_path}
+          agents={exportTargets}
+          onClose={() => setAddToRepoSkill(null)}
+          onAdded={(result, repo) => handleAddedToRepo(addToRepoSkill, result, repo)}
+        />
       )}
 
       {/* Skill Document Detail Panel */}

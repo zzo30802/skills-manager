@@ -1130,7 +1130,28 @@
     "batchTagsUpdated": "已更新 {{count}} 个中心 Skill 的标签",
     "batchTagsFailed": "{{count}} 个中心 Skill 标签更新失败",
     "batchTagScopeNote": "标签保存在中央技能库里，改动会影响所有使用这个 Skill 的项目。只属于本项目的本地 Skill 不会被修改。",
-    "revealInFileManager": "在{{app}}中打开"
+    "revealInFileManager": "在{{app}}中打开",
+    "addToRepo": {
+      "title": "加入 Git Repo",
+      "repo": "Repo",
+      "folder": "文件夹",
+      "root": "（repo 根目录）",
+      "destination": "放到：",
+      "taken": "这里已有同名文件夹。",
+      "agents": "Agent",
+      "tracked": "这个项目的 Git 有跟踪这个文件夹，换成链接后项目会出现变更。",
+      "noRepos": "技能库没有可以放的 Git Repo。",
+      "add": "加入",
+      "success": "「{{name}}」已加入 {{repo}}，尚未 commit",
+      "leftovers": "无法删除：{{paths}}",
+      "refusal": {
+        "in_library": "已在技能库中。",
+        "not_a_folder": "这是链接，不是文件夹。",
+        "copies_differ": "各 Agent 的副本内容不同，请先改成一样。",
+        "has_git": "里面有 .git 文件夹。",
+        "same_name": "技能库已有同名 skill，请先改名。"
+      }
+    }
   },
   "presetActions": {
     "button": "应用 Preset",

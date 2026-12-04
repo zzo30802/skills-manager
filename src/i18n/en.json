@@ -1130,7 +1130,28 @@
     "batchTagsUpdated": "Tags updated for {{count}} center skills",
     "batchTagsFailed": "{{count}} center skills failed to update tags",
     "batchTagScopeNote": "Tags live in the central library, so edits affect every project using these skills. Project-only local skills are left untouched.",
-    "revealInFileManager": "Open in {{app}}"
+    "revealInFileManager": "Open in {{app}}",
+    "addToRepo": {
+      "title": "Add to Git Repo",
+      "repo": "Repo",
+      "folder": "Folder",
+      "root": "(repo root)",
+      "destination": "Goes to:",
+      "taken": "A folder of this name is already there.",
+      "agents": "Agents",
+      "tracked": "This project's git tracks this folder. Replacing it with a link shows up as a change there.",
+      "noRepos": "No Git repo in the library can take it.",
+      "add": "Add",
+      "success": "\"{{name}}\" added to {{repo}}, not committed yet",
+      "leftovers": "Could not delete: {{paths}}",
+      "refusal": {
+        "in_library": "Already in the library.",
+        "not_a_folder": "This is a link, not a folder.",
+        "copies_differ": "The agents' copies differ. Make them the same first.",
+        "has_git": "It holds a .git folder.",
+        "same_name": "The library already has a skill of this name. Rename it first."
+      }
+    }
   },
   "presetActions": {
     "button": "Apply Preset",

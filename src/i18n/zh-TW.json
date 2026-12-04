@@ -1130,7 +1130,28 @@
     "batchTagsUpdated": "已更新 {{count}} 個中心 Skill 的標籤",
     "batchTagsFailed": "{{count}} 個中心 Skill 標籤更新失敗",
     "batchTagScopeNote": "標籤儲存在技能庫，改動會影響所有使用這個 Skill 的專案。只屬於本專案的本機 Skill 不會被修改。",
-    "revealInFileManager": "在{{app}}中開啟"
+    "revealInFileManager": "在{{app}}中開啟",
+    "addToRepo": {
+      "title": "加入 Git Repo",
+      "repo": "Repo",
+      "folder": "資料夾",
+      "root": "（repo 根目錄）",
+      "destination": "放到：",
+      "taken": "這裡已有同名資料夾。",
+      "agents": "Agent",
+      "tracked": "這個專案的 Git 有追蹤這個資料夾，換成連結後專案會出現變更。",
+      "noRepos": "技能庫沒有可以放的 Git Repo。",
+      "add": "加入",
+      "success": "「{{name}}」已加入 {{repo}}，尚未 commit",
+      "leftovers": "無法刪除：{{paths}}",
+      "refusal": {
+        "in_library": "已在技能庫中。",
+        "not_a_folder": "這是連結，不是資料夾。",
+        "copies_differ": "各 Agent 的副本內容不同，請先改成一樣。",
+        "has_git": "裡面有 .git 資料夾。",
+        "same_name": "技能庫已有同名 skill，請先改名。"
+      }
+    }
   },
   "presetActions": {
     "button": "套用 Preset",
