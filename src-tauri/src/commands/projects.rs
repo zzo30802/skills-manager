@@ -57,7 +57,7 @@ pub struct ProjectAgentTargetDto {
     pub is_custom: bool,
 }
 
-fn agent_skill_configs(store: &SkillStore) -> Vec<project_scanner::AgentSkillConfig> {
+pub(crate) fn agent_skill_configs(store: &SkillStore) -> Vec<project_scanner::AgentSkillConfig> {
     let mut grouped: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for adapter in tool_adapters::all_tool_adapters(store) {
         let project_dir = adapter.project_relative_skills_dir().to_string();
@@ -181,7 +181,7 @@ pub(crate) fn all_project_skill_roots(store: &SkillStore) -> anyhow::Result<Vec<
     Ok(roots)
 }
 
-fn read_workspace_skills(
+pub(crate) fn read_workspace_skills(
     rec: &ProjectRecord,
     configs: &[project_scanner::AgentSkillConfig],
 ) -> Vec<project_scanner::ProjectSkillInfo> {
@@ -1596,7 +1596,10 @@ fn ensure_removable(store: &SkillStore, record: &ProjectRecord, target: &Path) -
 // a copy that is not in sync. The CLI has no such frontend, so the checks it
 // needs live here, where a dry run and the real run read the same answer.
 
-fn get_project_record(store: &SkillStore, project_id: &str) -> Result<ProjectRecord, AppError> {
+pub(crate) fn get_project_record(
+    store: &SkillStore,
+    project_id: &str,
+) -> Result<ProjectRecord, AppError> {
     store
         .get_project_by_id(project_id)
         .map_err(AppError::db)?
@@ -1605,7 +1608,7 @@ fn get_project_record(store: &SkillStore, project_id: &str) -> Result<ProjectRec
 
 /// A workspace whose folder is gone scans as "no skills", and a deploy into it
 /// would `create_dir_all` the project back into existence. Refuse instead.
-fn ensure_workspace_path_exists(rec: &ProjectRecord) -> Result<(), AppError> {
+pub(crate) fn ensure_workspace_path_exists(rec: &ProjectRecord) -> Result<(), AppError> {
     if Path::new(&rec.path).is_dir() {
         Ok(())
     } else {
@@ -1690,7 +1693,7 @@ pub fn project_agent_groups(store: &SkillStore, rec: &ProjectRecord) -> Vec<Proj
         .collect()
 }
 
-fn map_to_group_key(store: &SkillStore, rec: &ProjectRecord, agent: String) -> String {
+pub(crate) fn map_to_group_key(store: &SkillStore, rec: &ProjectRecord, agent: String) -> String {
     project_agent_group(store, rec, &agent)
         .map(|group| group.key)
         .unwrap_or(agent)

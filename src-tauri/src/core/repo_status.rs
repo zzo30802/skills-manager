@@ -272,6 +272,25 @@ fn users_of(store: &SkillStore, root: &Path, skills: &[(String, String)]) -> (Ve
     (names, globally)
 }
 
+/// Whether the git repository around `path`, if there is one, tracks a file
+/// at or under it. Not a repository, or git failing, reads as not tracked.
+pub(crate) fn tracked_by_git(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    git_command()
+        .arg("-C")
+        .arg(dir)
+        .args(["--no-optional-locks", "ls-files", "-z", "--"])
+        .arg(name)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+}
+
 /// The status of the clone at `root`.
 pub fn read_status(root: &Path, rel_path: &str) -> RepoStatus {
     let mut status = RepoStatus {

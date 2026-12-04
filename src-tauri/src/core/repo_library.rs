@@ -119,7 +119,7 @@ pub fn is_repo_root(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
-fn rel_string(path: &Path, base: &Path) -> Option<String> {
+pub(crate) fn rel_string(path: &Path, base: &Path) -> Option<String> {
     let rel = path.strip_prefix(base).ok()?;
     let parts: Vec<String> = rel
         .components()
@@ -867,7 +867,7 @@ fn repoint_link(link: &Path, from: &Path, to: &Path) -> bool {
 /// and remove the links that deployed it to agents and projects, now dangling.
 /// Copies, real folders and links elsewhere are kept. The caller holds the
 /// repo lock and writes the metadata.
-fn clear_skill_record_unlocked(
+pub(crate) fn clear_skill_record_unlocked(
     store: &SkillStore,
     record: &SkillRecord,
     why: String,
@@ -1393,16 +1393,23 @@ pub fn list_ignored() -> Vec<IgnoredRepoSkill> {
 /// at once. `false` if it was not listed.
 pub fn unignore_and_rescan(store: &SkillStore, path: &str) -> Result<(bool, RepoSyncReport)> {
     let _lock = RepoLock::acquire_foreground("un-ignore library skill")?;
+    let removed = unignore_unlocked(path)?;
+    Ok((removed, sync_repo_skills_unlocked(store)?))
+}
+
+/// Take the skill at `rel` (relative to the skills directory) off the
+/// ignore list; `true` if it was listed. The caller holds the repo lock.
+pub(crate) fn unignore_unlocked(rel: &str) -> Result<bool> {
     let mut file = read_ignored_file();
-    let key = sync_metadata::path_key(path);
+    let key = sync_metadata::path_key(rel);
     let before = file.paths.len();
     file.paths.retain(|p| sync_metadata::path_key(p) != key);
-    let removed = file.paths.len() != before;
-    if removed {
-        file.schema_version = IGNORED_SCHEMA_VERSION;
-        write_ignored_file(&file)?;
+    if file.paths.len() == before {
+        return Ok(false);
     }
-    Ok((removed, sync_repo_skills_unlocked(store)?))
+    file.schema_version = IGNORED_SCHEMA_VERSION;
+    write_ignored_file(&file)?;
+    Ok(true)
 }
 
 /// [`sync_repo_skills_unlocked`] under the repo lock, for startup, the CLI
