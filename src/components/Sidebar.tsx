@@ -421,7 +421,10 @@ export function Sidebar() {
                 <Icon className={cn("w-4 h-4 shrink-0", isActive ? "text-accent" : "text-muted")} />
                 {item.name}
                 {"count" in item && item.count !== undefined && item.count > 0 && (
-                  <span className="app-badge ml-auto" data-testid={`count:${item.path}`}>
+                  <span
+                    className="ml-auto rounded-full bg-amber-500/12 px-1.5 text-[12px] font-medium tabular-nums text-amber-600 dark:text-amber-400"
+                    data-testid={`count:${item.path}`}
+                  >
                     {item.count}
                   </span>
                 )}
