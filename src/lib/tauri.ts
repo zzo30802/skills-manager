@@ -157,6 +157,8 @@ export interface SyncHealth {
   center_newer: number;
   diverged: number;
   project_only: number;
+  /** Folders of their own named like a Git repo skill. */
+  not_linked: number;
 }
 
 export interface Project {
@@ -193,7 +195,8 @@ export interface ProjectSkill {
   agent_display_name: string;
   tags: string[];
   in_center: boolean;
-  sync_status: "project_only" | "in_sync" | "project_newer" | "center_newer" | "diverged";
+  /** not_linked: a folder of its own named like a Git repo skill. */
+  sync_status: "project_only" | "in_sync" | "project_newer" | "center_newer" | "diverged" | "not_linked";
   center_skill_id: string | null;
 }
 
@@ -1036,6 +1039,10 @@ export const addProjectSkillToRepo = (
     folder,
     agents,
   });
+
+/** Moves the project's own folder to the Trash and links the repo skill. */
+export const replaceProjectCopyWithLink = (projectId: string, skillRelativePath: string, agent: string) =>
+  invoke<string>("replace_project_copy_with_link", { projectId, skillRelativePath, agent });
 
 export const exportSkillToProject = (skillId: string, projectId: string, agents?: string[]) =>
   invoke<void>("export_skill_to_project", { skillId, projectId, agents: agents ?? null });

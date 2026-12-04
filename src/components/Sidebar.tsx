@@ -36,6 +36,7 @@ import { IS_MACOS } from "../lib/platform";
 
 function getSyncHealthIndicator(health: SyncHealth, skillCount: number): { color: string; title: string } | null {
   if (skillCount === 0) return null;
+  if (health.not_linked > 0) return { color: "bg-red-400", title: `${health.not_linked} not linked` };
   if (health.diverged > 0) return { color: "bg-red-400", title: `${health.diverged} diverged` };
   if (health.project_newer > 0 || health.center_newer > 0) {
     const parts: string[] = [];

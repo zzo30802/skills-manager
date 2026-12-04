@@ -1056,7 +1056,8 @@
       "inSync": "与中心一致",
       "projectNewer": "项目较新",
       "centerNewer": "中心较新",
-      "diverged": "已分叉"
+      "diverged": "已分叉",
+      "notLinked": "同名，不是链接"
     },
     "exportToProject": "导出到项目",
     "enableSkill": "启用",
@@ -1151,6 +1152,12 @@
         "has_git": "里面有 .git 文件夹。",
         "same_name": "技能库已有同名 skill，请先改名。"
       }
+    },
+    "replaceWithLink": {
+      "title": "换成链接",
+      "message": "把项目里的 {{name}} 换成指向 {{target}} 的链接。",
+      "warning": "下面这份会从项目删除（移到废纸篓，可以放回原处）。",
+      "success": "「{{name}}」已换成链接，原文件夹在废纸篓。"
     }
   },
   "presetActions": {

@@ -10,8 +10,10 @@ const view = vi.hoisted(() => ({ mode: "grid" }));
 const calls = vi.hoisted(() => ({
   getProjectSkills: vi.fn(),
   getProjectAgentTargets: vi.fn(),
+  getProjectSkillDocument: vi.fn(),
   previewAddToRepo: vi.fn(),
   addProjectSkillToRepo: vi.fn(),
+  replaceProjectCopyWithLink: vi.fn(),
   updateProjectSkillToCenter: vi.fn(),
 }));
 
@@ -72,16 +74,20 @@ vi.mock("../context/AppContext", () => ({
     }),
 }));
 
-const projectSkill = (name: string, sync_status: ProjectSkill["sync_status"]): ProjectSkill => ({
+const projectSkill = (
+  name: string,
+  sync_status: ProjectSkill["sync_status"],
+  agent: "claude_code" | "cursor" = "claude_code"
+): ProjectSkill => ({
   name,
   dir_name: name,
   relative_path: name,
   description: null,
-  path: `/work/ios-my-app/.claude/skills/${name}`,
+  path: `/work/ios-my-app/${agent === "cursor" ? ".cursor" : ".claude"}/skills/${name}`,
   files: [],
   enabled: true,
-  agent: "claude_code",
-  agent_display_name: "Claude Code",
+  agent,
+  agent_display_name: agent === "cursor" ? "Cursor" : "Claude Code",
   tags: [],
   in_center: sync_status !== "project_only",
   sync_status,
@@ -188,5 +194,66 @@ describe("ProjectDetail", () => {
     expect(toast.success).toHaveBeenCalledWith("project.addToRepo.success");
     expect(toast.warning).toHaveBeenCalledWith("project.addToRepo.leftovers");
     expect(calls.getProjectSkills.mock.calls.length).toBeGreaterThan(loads);
+  });
+
+  it.each(["grid", "list"])(
+    "offers to replace a folder named like a repo skill with a link, warning it is deleted (%s)",
+    async (mode) => {
+      view.mode = mode;
+      calls.getProjectSkills.mockResolvedValue([
+        projectSkill("ios-testing", "in_sync"),
+        projectSkill("ios-testing", "not_linked", "cursor"),
+      ]);
+      calls.replaceProjectCopyWithLink.mockResolvedValue("/work/ios-my-app/.cursor/skills/ios-testing");
+      await render();
+      const card = cardOf("ios-testing");
+      expect(card.textContent).toContain("project.syncStatus.notLinked");
+      expect(titled(card, "project.updateCenter")).toHaveLength(0);
+      expect(titled(card, "project.updateProject")).toHaveLength(0);
+      expect(titled(card, "project.resetFromCenter")).toHaveLength(0);
+      expect(titled(card, "project.addToRepo.title")).toHaveLength(0);
+
+      await act(async () => titled(card, "project.replaceWithLink.title")[0].click());
+      expect(container.textContent).toContain("project.replaceWithLink.warning");
+      // Only the folder that goes: the Claude Code link stays.
+      expect(container.textContent).toContain("/work/ios-my-app/.cursor/skills/ios-testing");
+      expect(container.textContent).not.toContain("/work/ios-my-app/.claude/skills/ios-testing");
+      const loads = calls.getProjectSkills.mock.calls.length;
+      const confirm = [...container.querySelectorAll("button")].filter(
+        (b) => b.textContent === "project.replaceWithLink.title"
+      );
+      await act(async () => confirm[confirm.length - 1].click());
+      expect(calls.replaceProjectCopyWithLink).toHaveBeenCalledTimes(1);
+      expect(calls.replaceProjectCopyWithLink).toHaveBeenCalledWith("p1", "ios-testing", "cursor");
+      expect(toast.success).toHaveBeenCalledWith("project.replaceWithLink.success");
+      expect(calls.getProjectSkills.mock.calls.length).toBeGreaterThan(loads);
+    }
+  );
+
+  it("says why a replacement failed and reloads what is there", async () => {
+    calls.getProjectSkills.mockResolvedValue([projectSkill("ios-testing", "not_linked", "cursor")]);
+    calls.replaceProjectCopyWithLink.mockRejectedValue(new Error("in the Trash, but the link could not be made"));
+    await render();
+    await act(async () => titled(cardOf("ios-testing"), "project.replaceWithLink.title")[0].click());
+    const loads = calls.getProjectSkills.mock.calls.length;
+    const confirm = [...container.querySelectorAll("button")].filter(
+      (b) => b.textContent === "project.replaceWithLink.title"
+    );
+    await act(async () => confirm[confirm.length - 1].click());
+    expect(toast.error).toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(calls.getProjectSkills.mock.calls.length).toBeGreaterThan(loads);
+  });
+
+  it("opens the folder of its own, not the link, in the detail", async () => {
+    calls.getProjectSkills.mockResolvedValue([
+      projectSkill("ios-testing", "in_sync"),
+      projectSkill("ios-testing", "not_linked", "cursor"),
+    ]);
+    calls.getProjectSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "x" });
+    await render();
+    const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
+    await act(async () => heading.click());
+    expect(calls.getProjectSkillDocument).toHaveBeenCalledWith("p1", "ios-testing", "cursor");
   });
 });

@@ -457,6 +457,9 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       })
       .sort((a, b) => {
         const priority: Record<ProjectSkill["sync_status"], number> = {
+          // Only project pages report it; listed first like the other
+          // statuses that need a hand.
+          not_linked: -1,
           project_only: 0,
           project_newer: 1,
           diverged: 2,

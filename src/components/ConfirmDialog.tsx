@@ -6,6 +6,8 @@ interface Props {
   open: boolean;
   title?: string;
   message: string;
+  /** A consequence to read before confirming, in red under the message. */
+  warning?: string;
   details?: string[];
   confirmLabel?: string;
   tone?: "danger" | "warning";
@@ -20,6 +22,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
+  warning,
   details,
   confirmLabel,
   tone = "danger",
@@ -76,6 +79,7 @@ export function ConfirmDialog({
         </div>
 
         <p className="text-[13px] text-tertiary mb-5">{message}</p>
+        {warning ? <p className="-mt-3 mb-5 text-[13px] text-danger">{warning}</p> : null}
         {details && details.length > 0 ? (
           <div className="mb-5 flex flex-wrap gap-2 overflow-y-auto min-h-0">
             {details.map((detail) => (

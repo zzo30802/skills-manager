@@ -3,9 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { Sidebar } from "./Sidebar";
-import type { LibraryRepoStatus } from "../lib/tauri";
+import type { LibraryRepoStatus, Project } from "../lib/tauri";
 
-const app = vi.hoisted(() => ({ repoStatuses: [] as Partial<LibraryRepoStatus>[] }));
+const app = vi.hoisted(() => ({
+  repoStatuses: [] as Partial<LibraryRepoStatus>[],
+  projects: [] as Partial<Project>[],
+}));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../lib/tauri", () => ({ getSettings: vi.fn() }));
@@ -15,7 +18,8 @@ vi.mock("../context/AppContext", () => ({
     new Proxy({} as Record<string, unknown>, {
       get: (_, key) => {
         if (key === "repoStatuses") return app.repoStatuses;
-        if (["presets", "tools", "projects", "managedSkills"].includes(String(key))) return [];
+        if (key === "projects") return app.projects;
+        if (["presets", "tools", "managedSkills"].includes(String(key))) return [];
         if (["activePreset", "viewedPreset"].includes(String(key))) return null;
         return () => {};
       },
@@ -47,5 +51,15 @@ describe("Sidebar", () => {
     expect(render()).toMatch(/data-testid="count:\/git-repos">2</);
     app.repoStatuses = [clean, { ...clean, fetch_error: "offline" } as Partial<LibraryRepoStatus>];
     expect(render()).not.toContain("count:/git-repos");
+  });
+
+  it("marks a project holding a folder named like a repo skill", () => {
+    const health = { in_sync: 1, project_newer: 0, center_newer: 0, diverged: 1, project_only: 0, not_linked: 1 };
+    app.projects = [
+      { id: "p1", name: "ios-my-app", path: "/w/ios-my-app", workspace_type: "project", skill_count: 3, sync_health: health },
+    ];
+    const html = render();
+    app.projects = [];
+    expect(html).toContain('title="1 not linked"');
   });
 });

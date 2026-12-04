@@ -25,6 +25,7 @@ import {
   CloudOff,
   FileQuestion,
   GitBranch,
+  Link2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -90,6 +91,11 @@ function getSyncStatusMeta(t: (key: string) => string, status: ProjectSkill["syn
         label: t("project.syncStatus.centerNewer"),
         className: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
       };
+    case "not_linked":
+      return {
+        label: t("project.syncStatus.notLinked"),
+        className: "bg-red-500/10 text-red-600 dark:text-red-300",
+      };
     case "diverged":
       return {
         label: t("project.syncStatus.diverged"),
@@ -109,6 +115,7 @@ function getAssignedAgents(variants: ProjectSkill[]) {
 
 function getGroupStatus(variants: ProjectSkill[]): ProjectSkill["sync_status"] {
   const priority: ProjectSkill["sync_status"][] = [
+    "not_linked",
     "diverged",
     "project_newer",
     "center_newer",
@@ -159,6 +166,7 @@ export function ProjectDetail() {
   const [togglingAgentTarget, setTogglingAgentTarget] = useState<{ skillKey: string; agent: string } | null>(null);
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectSkillGroup | null>(null);
+  const [linkTarget, setLinkTarget] = useState<ProjectSkillGroup | null>(null);
   const [unsyncedRemoval, setUnsyncedRemoval] = useState<{
     details: string[];
     alsoRemoved: number;
@@ -286,7 +294,11 @@ export function ProjectDetail() {
       .map((group) => ({
         ...group,
         variants: [...group.variants].sort((a, b) => a.agent_display_name.localeCompare(b.agent_display_name)),
-        primaryVariant: [...group.variants].sort((a, b) => a.agent_display_name.localeCompare(b.agent_display_name))[0],
+        // A folder of its own named like a repo skill comes first, so the
+        // detail shows and compares that one rather than a link.
+        primaryVariant:
+          group.variants.find((variant) => variant.sync_status === "not_linked") ??
+          [...group.variants].sort((a, b) => a.agent_display_name.localeCompare(b.agent_display_name))[0],
         status: getGroupStatus(group.variants),
       }))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
@@ -738,6 +750,25 @@ export function ProjectDetail() {
       toast.error(getErrorMessage(error, t("common.error")));
     } finally {
       setTogglingAgentTarget(null);
+    }
+  };
+
+  const notLinkedVariants = (skill: ProjectSkillGroup) =>
+    skill.variants.filter((variant) => variant.sync_status === "not_linked");
+
+  const handleReplaceWithLink = async () => {
+    const skill = linkTarget;
+    if (!id || !skill) return;
+    try {
+      // One at a time: each call takes the library lock.
+      for (const variant of notLinkedVariants(skill)) {
+        await api.replaceProjectCopyWithLink(id, variant.relative_path, variant.agent);
+      }
+      toast.success(t("project.replaceWithLink.success", { name: skill.name }));
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+    } finally {
+      await Promise.all([loadSkills(), refreshProjects()]);
     }
   };
 
@@ -1308,6 +1339,19 @@ export function ProjectDetail() {
             // into the menu.
             const isProjectOnly = skill.status === "project_only";
             const menuOpen = menuSkillKey === skillKey;
+            const replaceWithLinkAction = skill.status === "not_linked" && (
+              <button
+                onClick={(e) => { e.stopPropagation(); setLinkTarget(skill); }}
+                className={cn(
+                  "rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary",
+                  viewMode === "grid" ? "px-2 py-1" : "p-0.5"
+                )}
+                title={t("project.replaceWithLink.title")}
+                aria-label={t("project.replaceWithLink.title")}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+              </button>
+            );
             const projectOnlyActions = (
               <>
                 <button
@@ -1435,6 +1479,7 @@ export function ProjectDetail() {
                           }
                         />
                         {isProjectOnly && projectOnlyActions}
+                        {replaceWithLinkAction}
                         {canUpdateCenter && !isProjectOnly && (
                           <button
                             onClick={(e) => { e.stopPropagation(); handleUpdateCenter(skill); }}
@@ -1596,6 +1641,7 @@ export function ProjectDetail() {
                       )}
                     >
                       {isProjectOnly && projectOnlyActions}
+                      {replaceWithLinkAction}
                       {canUpdateCenter && !isProjectOnly && (
                         <button
                           onClick={(e) => { e.stopPropagation(); handleUpdateCenter(skill); }}
@@ -1688,6 +1734,23 @@ export function ProjectDetail() {
       )}
 
       {/* Delete Confirm Dialog */}
+      <ConfirmDialog
+        open={!!linkTarget}
+        title={t("project.replaceWithLink.title")}
+        message={t("project.replaceWithLink.message", {
+          name: linkTarget?.name,
+          target: compactHomePath(
+            managedSkills.find((skill) => linkTarget?.centerSkillIds.includes(skill.id))?.central_path ?? ""
+          ),
+        })}
+        warning={t("project.replaceWithLink.warning")}
+        details={linkTarget ? notLinkedVariants(linkTarget).map((variant) => compactHomePath(variant.path)) : undefined}
+        confirmLabel={t("project.replaceWithLink.title")}
+        tone="danger"
+        onClose={() => setLinkTarget(null)}
+        onConfirm={handleReplaceWithLink}
+      />
+
       <ConfirmDialog
         open={!!deleteTarget}
         title={t("project.deleteSkill")}

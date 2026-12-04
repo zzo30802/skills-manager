@@ -1056,7 +1056,8 @@
       "inSync": "In sync",
       "projectNewer": "Project newer",
       "centerNewer": "Center newer",
-      "diverged": "Diverged"
+      "diverged": "Diverged",
+      "notLinked": "Same name, not a link"
     },
     "exportToProject": "Export to Project",
     "enableSkill": "Enable",
@@ -1151,6 +1152,12 @@
         "has_git": "It holds a .git folder.",
         "same_name": "The library already has a skill of this name. Rename it first."
       }
+    },
+    "replaceWithLink": {
+      "title": "Replace with link",
+      "message": "Replace {{name}} in this project with a link to {{target}}.",
+      "warning": "The folder below will be deleted from the project (moved to the Trash, where you can put it back).",
+      "success": "\"{{name}}\" now links to the Git repo. The old folder is in the Trash."
     }
   },
   "presetActions": {
