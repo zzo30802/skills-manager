@@ -69,7 +69,10 @@ vi.mock("../context/AppContext", () => ({
     new Proxy({} as Record<string, unknown>, {
       get: (_, key) => {
         if (key === "projects") return [project];
-        if (["presets", "tools", "managedSkills", "repoStatuses"].includes(String(key))) return [];
+        if (key === "managedSkills") {
+          return [{ id: "c-ios-testing", central_path: "/lib/skills/skills-ios/ios-testing" }];
+        }
+        if (["presets", "tools", "repoStatuses"].includes(String(key))) return [];
         return vi.fn().mockResolvedValue(undefined);
       },
     }),
@@ -272,6 +275,15 @@ describe("ProjectDetail", () => {
     )!;
     await act(async () => tabButton.click());
     expect(document.body.textContent).not.toContain("mySkills.sourceDiffUnavailable");
-    if (tab === "diff") expect(document.body.textContent).toContain("dfdsfsdfsd");
+    if (tab === "diff") {
+      expect(document.body.textContent).toContain("dfdsfsdfsd");
+      // Each side says which file it is.
+      expect(document.body.querySelector("[data-testid=diff-original-label]")?.textContent).toBe(
+        "mySkills.docTabs.local · /work/ios-my-app/.cursor/skills/ios-testing/SKILL.md"
+      );
+      expect(document.body.querySelector("[data-testid=diff-updated-label]")?.textContent).toBe(
+        "project.docTabs.center · /lib/skills/skills-ios/ios-testing/SKILL.md"
+      );
+    }
   });
 });

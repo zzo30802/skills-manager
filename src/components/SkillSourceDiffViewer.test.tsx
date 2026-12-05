@@ -40,7 +40,8 @@ afterEach(() => {
   container.remove();
 });
 
-const diffTables = () => container.querySelectorAll("table").length;
+// Each open file is one side-by-side view.
+const diffTables = () => container.querySelectorAll(".cm-mergeView").length;
 const headerButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
 
 describe("SkillSourceDiffViewer", () => {

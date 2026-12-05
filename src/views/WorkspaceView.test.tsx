@@ -41,7 +41,7 @@ const tool: ToolInfo = {
   key: "claude_code",
   display_name: "Claude Code",
   installed: true,
-  skills_dir: "/home/.claude/skills",
+  skills_dir: "/agent/.claude/skills",
   enabled: true,
   is_custom: false,
   has_path_override: false,
@@ -56,7 +56,8 @@ vi.mock("../context/AppContext", () => ({
     new Proxy({} as Record<string, unknown>, {
       get: (_, key) => {
         if (key === "tools") return [tool];
-        if (["presets", "managedSkills", "projects", "repoStatuses"].includes(String(key))) return [];
+        if (key === "managedSkills") return [{ id: "c-ios-testing", central_path: "/lib/skills/skills-ios/ios-testing", targets: [], tags: [] }];
+        if (["presets", "projects", "repoStatuses"].includes(String(key))) return [];
         if (["activePreset", "viewedPreset"].includes(String(key))) return null;
         return vi.fn().mockResolvedValue(undefined);
       },
@@ -68,7 +69,7 @@ const local: ProjectSkill = {
   dir_name: "ios-testing",
   relative_path: "ios-testing",
   description: null,
-  path: "/home/.claude/skills/ios-testing",
+  path: "/agent/.claude/skills/ios-testing",
   files: [],
   enabled: true,
   agent: "claude_code",
@@ -87,7 +88,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   calls.getGlobalLocalSkills.mockResolvedValue([local]);
   calls.getGlobalLocalSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "dfdsfsdfsd" });
-  calls.getSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "" });
+  calls.getSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "skill.md", content: "" });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -124,6 +125,14 @@ describe("WorkspaceView", () => {
     if (!tabButton) throw new Error(`no tab in: ${document.body.textContent}`);
     await act(async () => tabButton.click());
     expect(document.body.textContent).not.toContain("mySkills.sourceDiffUnavailable");
-    if (tab === "diff") expect(document.body.textContent).toContain("dfdsfsdfsd");
+    if (tab === "diff") {
+      expect(document.body.textContent).toContain("dfdsfsdfsd");
+      expect(document.body.querySelector("[data-testid=diff-original-label]")?.textContent).toBe(
+        "mySkills.docTabs.local · /agent/.claude/skills/ios-testing/SKILL.md"
+      );
+      expect(document.body.querySelector("[data-testid=diff-updated-label]")?.textContent).toBe(
+        "project.docTabs.center · /lib/skills/skills-ios/ios-testing/skill.md"
+      );
+    }
   });
 });

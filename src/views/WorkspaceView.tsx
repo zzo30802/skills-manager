@@ -259,6 +259,9 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
   const [localDetailSkill, setLocalDetailSkill] = useState<ProjectSkill | null>(null);
   const [localDocContent, setLocalDocContent] = useState<string | null>(null);
   const [localCenterDocContent, setLocalCenterDocContent] = useState<string | null>(null);
+  /** The files the two documents came from, to name the sides of a diff. */
+  const [localDocFile, setLocalDocFile] = useState<string | null>(null);
+  const [localCenterDocFile, setLocalCenterDocFile] = useState<string | null>(null);
   const [localDocLoading, setLocalDocLoading] = useState(false);
   const [localCenterDocLoading, setLocalCenterDocLoading] = useState(false);
   const [localContentTab, setLocalContentTab] = useState<"local" | "diff" | "center">("local");
@@ -675,7 +678,10 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       api
         .getGlobalLocalSkillDocument(currentTool.key, skill.relative_path)
         .then((doc) => {
-          if (localDetailRequestRef.current === requestId) setLocalDocContent(doc.content);
+          if (localDetailRequestRef.current === requestId) {
+            setLocalDocContent(doc.content);
+            setLocalDocFile(doc.filename);
+          }
         })
         .catch(() => {
           if (localDetailRequestRef.current === requestId) setLocalDocContent(null);
@@ -688,7 +694,10 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         api
           .getSkillDocument(skill.center_skill_id)
           .then((doc) => {
-            if (localDetailRequestRef.current === requestId) setLocalCenterDocContent(doc.content);
+            if (localDetailRequestRef.current === requestId) {
+              setLocalCenterDocContent(doc.content);
+              setLocalCenterDocFile(doc.filename);
+            }
           })
           .catch(() => {
             if (localDetailRequestRef.current === requestId) setLocalCenterDocContent(null);
@@ -1209,7 +1218,21 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
           <DetailEmptyPaper loading text={t("common.loading")} />
         ) : localContentTab === "diff" ? (
           localDocContent !== null && localCenterDocContent !== null ? (
-            <DocumentDiffViewer original={localDocContent} updated={localCenterDocContent} />
+            <DocumentDiffViewer
+              original={localDocContent}
+              updated={localCenterDocContent}
+              originalLabel={`${t("mySkills.docTabs.local")} · ${compactHomePath(
+                [localDetailSkill?.path, localDocFile].filter(Boolean).join("/")
+              )}`}
+              updatedLabel={`${t("project.docTabs.center")} · ${compactHomePath(
+                [
+                  managedSkills.find((managed) => managed.id === localDetailSkill?.center_skill_id)?.central_path,
+                  localCenterDocFile,
+                ]
+                  .filter(Boolean)
+                  .join("/")
+              )}`}
+            />
           ) : localCenterDocLoading ? (
             <DetailEmptyPaper loading text={t("common.loading")} />
           ) : (

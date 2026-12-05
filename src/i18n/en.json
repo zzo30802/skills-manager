@@ -354,7 +354,9 @@
         "too_large": "File changed but is too large to preview",
         "permission_only": "Only file permissions changed",
         "omitted": "File changed; too many changes to load its content here"
-      }
+      },
+      "sideLibrary": "Library",
+      "sideSource": "Source"
     },
     "localSource": "Local library",
     "agentCount": "{{count}} agents",
@@ -929,7 +931,8 @@
     "goToSettings": "Settings",
     "expandAll": "Show all",
     "collapse": "Collapse",
-    "expand": "Expand"
+    "expand": "Expand",
+    "noDifferences": "No differences"
   },
   "addFromLibrary": {
     "title": "Add from Library",

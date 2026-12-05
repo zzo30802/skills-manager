@@ -354,7 +354,9 @@
         "too_large": "文件已变更，但过大无法预览",
         "permission_only": "仅文件权限发生变化",
         "omitted": "文件已变更；改动太多，这里不加载它的内容"
-      }
+      },
+      "sideLibrary": "技能库",
+      "sideSource": "来源"
     },
     "localSource": "本地仓库",
     "agentCount": "{{count}} 个 Agent",
@@ -929,7 +931,8 @@
     "goToSettings": "设置",
     "expandAll": "展开全部",
     "collapse": "收起",
-    "expand": "展开"
+    "expand": "展开",
+    "noDifferences": "没有差异"
   },
   "addFromLibrary": {
     "title": "从技能库添加",

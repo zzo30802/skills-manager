@@ -354,7 +354,9 @@
         "too_large": "檔案已變更，但過大無法預覽",
         "permission_only": "僅檔案權限有變更",
         "omitted": "檔案已變更；變更太多，無法在此載入內容"
-      }
+      },
+      "sideLibrary": "技能庫",
+      "sideSource": "來源"
     },
     "localSource": "本機技能庫",
     "agentCount": "{{count}} 個 Agent",
@@ -929,7 +931,8 @@
     "goToSettings": "設定",
     "expandAll": "展開全部",
     "collapse": "收合",
-    "expand": "展開"
+    "expand": "展開",
+    "noDifferences": "沒有差異"
   },
   "addFromLibrary": {
     "title": "從技能庫新增",

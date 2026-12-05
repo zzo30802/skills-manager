@@ -155,6 +155,9 @@ export function ProjectDetail() {
   const [docContent, setDocContent] = useState<string | null>(null);
   const [docLoading, setDocLoading] = useState(false);
   const [centerDocContent, setCenterDocContent] = useState<string | null>(null);
+  /** The files the two documents came from, to name the sides of a diff. */
+  const [docFile, setDocFile] = useState<string | null>(null);
+  const [centerDocFile, setCenterDocFile] = useState<string | null>(null);
   const [centerDocLoading, setCenterDocLoading] = useState(false);
   const [updatingCenterSkill, setUpdatingCenterSkill] = useState<string | null>(null);
   const [addToRepoSkill, setAddToRepoSkill] = useState<ProjectSkillGroup | null>(null);
@@ -531,7 +534,10 @@ export function ProjectDetail() {
     if (centerSkillId) {
       setCenterDocLoading(true);
       api.getSkillDocument(centerSkillId)
-        .then((doc) => setCenterDocContent(doc.content))
+        .then((doc) => {
+          setCenterDocContent(doc.content);
+          setCenterDocFile(doc.filename);
+        })
         .catch(() => setCenterDocContent(null))
         .finally(() => setCenterDocLoading(false));
     }
@@ -543,6 +549,7 @@ export function ProjectDetail() {
         skill.primaryVariant.agent
       );
       setDocContent(doc.content);
+      setDocFile(doc.filename);
     } catch {
       setDocContent(null);
     } finally {
@@ -1729,6 +1736,11 @@ export function ProjectDetail() {
           docLoading={docLoading}
           centerDocContent={centerDocContent}
           centerDocLoading={centerDocLoading}
+          docFile={docFile}
+          centerDocFile={centerDocFile}
+          centerPath={
+            managedSkills.find((managed) => detailSkill.centerSkillIds.includes(managed.id))?.central_path ?? null
+          }
           onClose={() => setDetailSkill(null)}
         />
       )}
@@ -1832,6 +1844,9 @@ function ProjectSkillDetailPanel({
   docLoading,
   centerDocContent,
   centerDocLoading,
+  docFile,
+  centerDocFile,
+  centerPath,
   onClose,
 }: {
   skill: ProjectSkillGroup;
@@ -1842,6 +1857,9 @@ function ProjectSkillDetailPanel({
   docLoading: boolean;
   centerDocContent: string | null;
   centerDocLoading: boolean;
+  docFile: string | null;
+  centerDocFile: string | null;
+  centerPath: string | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -1926,7 +1944,16 @@ function ProjectSkillDetailPanel({
         <DetailEmptyPaper loading text={t("common.loading")} />
       ) : contentTab === "diff" ? (
         docContent !== null && centerDocContent !== null ? (
-          <DocumentDiffViewer original={docContent} updated={centerDocContent} />
+          <DocumentDiffViewer
+            original={docContent}
+            updated={centerDocContent}
+            originalLabel={`${t("mySkills.docTabs.local")} · ${compactHomePath(
+              [skill.primaryVariant.path, docFile].filter(Boolean).join("/")
+            )}`}
+            updatedLabel={`${t("project.docTabs.center")} · ${compactHomePath(
+              [centerPath, centerDocFile].filter(Boolean).join("/")
+            )}`}
+          />
         ) : centerDocLoading ? (
           <DetailEmptyPaper loading text={t("common.loading")} />
         ) : (

@@ -106,6 +106,8 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
                 <DocumentDiffViewer
                   original={entry.original_text ?? ""}
                   updated={entry.updated_text ?? ""}
+                  originalLabel={`${t("mySkills.sourceDiff.sideLibrary")} · ${entry.relative_path}`}
+                  updatedLabel={`${t("mySkills.sourceDiff.sideSource")} · ${entry.relative_path}`}
                   className="!space-y-0 !rounded-none !border-0"
                 />
               ) : (
