@@ -11,6 +11,7 @@ const calls = vi.hoisted(() => ({
   getProjectSkills: vi.fn(),
   getProjectAgentTargets: vi.fn(),
   getProjectSkillDocument: vi.fn(),
+  getSkillDocument: vi.fn(),
   previewAddToRepo: vi.fn(),
   addProjectSkillToRepo: vi.fn(),
   replaceProjectCopyWithLink: vi.fn(),
@@ -107,6 +108,7 @@ beforeEach(() => {
   calls.getProjectAgentTargets.mockResolvedValue([
     { key: "claude_code", display_name: "Claude Code", enabled: true, installed: true, is_custom: false },
   ]);
+  calls.getSkillDocument.mockResolvedValue({ skill_name: "", filename: "SKILL.md", content: "center" });
   calls.previewAddToRepo.mockReturnValue(new Promise(() => {}));
   calls.updateProjectSkillToCenter.mockResolvedValue(undefined);
   container = document.createElement("div");
@@ -255,5 +257,21 @@ describe("ProjectDetail", () => {
     const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
     await act(async () => heading.click());
     expect(calls.getProjectSkillDocument).toHaveBeenCalledWith("p1", "ios-testing", "cursor");
+  });
+
+  it.each(["diff", "center"])("shows an empty repo SKILL.md as a document, not as unreadable (%s)", async (tab) => {
+    calls.getProjectSkills.mockResolvedValue([projectSkill("ios-testing", "not_linked", "cursor")]);
+    calls.getProjectSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "dfdsfsdfsd" });
+    calls.getSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "" });
+    await render();
+    const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
+    await act(async () => heading.click());
+    // The detail sheet is portaled to the body.
+    const tabButton = [...document.body.querySelectorAll("button")].find(
+      (b) => b.textContent === (tab === "diff" ? "mySkills.docTabs.diff" : "project.docTabs.center")
+    )!;
+    await act(async () => tabButton.click());
+    expect(document.body.textContent).not.toContain("mySkills.sourceDiffUnavailable");
+    if (tab === "diff") expect(document.body.textContent).toContain("dfdsfsdfsd");
   });
 });

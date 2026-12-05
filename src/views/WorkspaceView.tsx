@@ -1208,7 +1208,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         {localDocLoading ? (
           <DetailEmptyPaper loading text={t("common.loading")} />
         ) : localContentTab === "diff" ? (
-          localDocContent && localCenterDocContent ? (
+          localDocContent !== null && localCenterDocContent !== null ? (
             <DocumentDiffViewer original={localDocContent} updated={localCenterDocContent} />
           ) : localCenterDocLoading ? (
             <DetailEmptyPaper loading text={t("common.loading")} />
@@ -1218,12 +1218,12 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         ) : localContentTab === "center" ? (
           localCenterDocLoading ? (
             <DetailEmptyPaper loading text={t("common.loading")} />
-          ) : localCenterDocContent ? (
+          ) : localCenterDocContent !== null ? (
             <DetailPaper><SkillMarkdown content={localCenterDocContent} /></DetailPaper>
           ) : (
             <DetailEmptyPaper icon={CloudOff} text={t("mySkills.sourceDiffUnavailable")} />
           )
-        ) : localDocContent ? (
+        ) : localDocContent !== null ? (
           <DetailPaper><SkillMarkdown content={localDocContent} /></DetailPaper>
         ) : (
           <DetailEmptyPaper icon={FileQuestion} text={t("common.documentMissing")} />

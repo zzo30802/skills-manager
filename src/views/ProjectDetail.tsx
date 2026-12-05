@@ -1925,7 +1925,7 @@ function ProjectSkillDetailPanel({
       {docLoading ? (
         <DetailEmptyPaper loading text={t("common.loading")} />
       ) : contentTab === "diff" ? (
-        docContent && centerDocContent ? (
+        docContent !== null && centerDocContent !== null ? (
           <DocumentDiffViewer original={docContent} updated={centerDocContent} />
         ) : centerDocLoading ? (
           <DetailEmptyPaper loading text={t("common.loading")} />
@@ -1935,12 +1935,12 @@ function ProjectSkillDetailPanel({
       ) : contentTab === "center" ? (
         centerDocLoading ? (
           <DetailEmptyPaper loading text={t("common.loading")} />
-        ) : centerDocContent ? (
+        ) : centerDocContent !== null ? (
           <DetailPaper><SkillMarkdown content={centerDocContent} /></DetailPaper>
         ) : (
           <DetailEmptyPaper icon={CloudOff} text={t("mySkills.sourceDiffUnavailable")} />
         )
-      ) : docContent ? (
+      ) : docContent !== null ? (
         <DetailPaper><SkillMarkdown content={docContent} /></DetailPaper>
       ) : (
         <DetailEmptyPaper icon={FileQuestion} text={t("common.documentMissing")} />
