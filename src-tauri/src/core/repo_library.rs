@@ -57,6 +57,10 @@ pub struct RepoInfo {
     /// identity, the same in every clone of it and after a move or rename.
     /// `None` before the first commit or when the repository cannot be read.
     pub root_commit: Option<String>,
+    /// Skill folders outside the standard folders of a clone that has skills
+    /// in them (see [`STANDARD_SKILL_DIRS`]), relative to `root`: not
+    /// recorded, listed so that leaving them out is never silent.
+    pub skipped: Vec<String>,
 }
 
 /// A skill directory inside a clone.
@@ -105,10 +109,133 @@ impl RepoSyncReport {
     }
 }
 
+/// Where a repository keeps the skills it publishes, relative to its root:
+/// the locations the Vercel skills CLI searches (vercel-labs/skills
+/// `docs/creating-skills.md`, 2026-11-10). The project skill folders of the
+/// built-in agents are added to these in [`standard_skill_dirs`].
+const STANDARD_SKILL_DIRS: &[&str] = &[
+    "skills",
+    "skills/.curated",
+    "skills/.experimental",
+    "skills/.system",
+    ".aider-desk/skills",
+    ".agents/skills",
+    "data/skills",
+    ".autohand/skills",
+    ".augment/skills",
+    ".bob/skills",
+    ".claude/skills",
+    ".codeartsdoer/skills",
+    ".codebuddy/skills",
+    ".codemaker/skills",
+    ".codestudio/skills",
+    ".commandcode/skills",
+    ".continue/skills",
+    ".cortex/skills",
+    ".crush/skills",
+    ".devin/skills",
+    "agent/skills",
+    ".forge/skills",
+    ".goose/skills",
+    ".grok/skills",
+    ".hermes/skills",
+    ".inferencesh/skills",
+    ".jazz/skills",
+    ".junie/skills",
+    ".iflow/skills",
+    ".kimchi/skills",
+    ".kiro/skills",
+    ".kode/skills",
+    ".lingma/skills",
+    ".mcpjam/skills",
+    ".minimax/skills",
+    ".vibe/skills",
+    ".moxby/skills",
+    ".mux/skills",
+    ".openhands/skills",
+    ".ona/skills",
+    ".posit/assistant/skills",
+    ".qoder/skills",
+    ".qwen/skills",
+    ".reasonix/skills",
+    ".rovodev/skills",
+    ".roo/skills",
+    ".tabnine/agent/skills",
+    ".terramind/skills",
+    ".tinycloud/skills",
+    ".trae/skills",
+    ".windsurf/skills",
+    ".zcode/skills",
+    ".zencoder/skills",
+    ".neovate/skills",
+    ".pochi/skills",
+    ".adal/skills",
+];
+
+/// How many levels below a standard folder a skill can be:
+/// `<name>`, `<category>/<name>` and `<category>/<category>/<name>`.
+const STANDARD_DEPTH: usize = 3;
+
+fn standard_skill_dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = STANDARD_SKILL_DIRS.iter().map(|d| d.to_string()).collect();
+    for adapter in super::tool_adapters::default_tool_adapters() {
+        let dir = adapter
+            .project_relative_skills_dir()
+            .trim_matches('/')
+            .to_string();
+        if !dir.is_empty() && !dir.split('/').any(|part| part == "..") && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// The skill folders in the standard folders of the clone at `root`. A
+/// standard folder that is a link counts once, by where it points, and only
+/// when that is inside the clone. A link into part of another standard
+/// folder can list a skill twice; [`scan_library`] keeps it once.
+fn skills_in_standard_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(real_root) = root.canonicalize() else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for rel in standard_skill_dirs() {
+        let Ok(real) = root.join(&rel).canonicalize() else {
+            continue;
+        };
+        let Ok(inside) = real.strip_prefix(&real_root) else {
+            continue;
+        };
+        if !real.is_dir() || !seen.insert(real.clone()) {
+            continue;
+        }
+        // Walk the folder by its path in the clone, so the skills keep paths
+        // under the library root like every other library path.
+        let dir = root.join(inside);
+        let mut walk = WalkDir::new(&dir)
+            .min_depth(1)
+            .max_depth(STANDARD_DEPTH)
+            .into_iter()
+            .filter_entry(|entry| !is_hidden(entry.file_name()) && !is_repo_root(entry.path()));
+        while let Some(entry) = walk.next() {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if entry.file_type().is_dir() && skill_metadata::is_valid_skill_dir(entry.path()) {
+                walk.skip_current_dir();
+                found.push(entry.path().to_path_buf());
+            }
+        }
+    }
+    found
+}
+
 /// Hidden entries are never walked: `.git`, the app's `.skills-manager`, the
 /// `.<name>.staged-*` / `.<name>.backup-*` folders of an in-flight swap, and a
 /// repository's own tool folders such as `.claude/skills`, which configure
-/// work on that repository rather than hold library skills.
+/// work on that repository rather than hold library skills, unless it is one
+/// of the standard folders of [`skills_in_standard_dirs`].
 fn is_hidden(name: &std::ffi::OsStr) -> bool {
     name.to_string_lossy().starts_with('.')
 }
@@ -397,6 +524,7 @@ fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
             origin_url: None,
             branch: None,
             root_commit: None,
+            skipped: Vec::new(),
         };
     };
     let origin_url = repo
@@ -417,6 +545,7 @@ fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
         origin_url,
         branch,
         root_commit: root_commit(&repo),
+        skipped: Vec::new(),
     }
 }
 
@@ -424,6 +553,11 @@ fn read_repo_info(root: &Path, library_root: &Path) -> RepoInfo {
 /// them. Read-only. A skill directory's own subfolders are its content, so a
 /// nested `SKILL.md` never becomes a second skill. Folders outside any clone
 /// are not reported.
+///
+/// A clone with skills in its standard folders (`skills/`, `.agents/skills`
+/// and the like) has only those: the rest, such as drafts and examples, is
+/// listed in [`RepoInfo::skipped`]. Any other clone has every skill folder
+/// found walking it, hidden folders aside.
 pub fn scan_library(library_root: &Path) -> LibraryScan {
     let mut scan = LibraryScan::default();
     let mut walk = WalkDir::new(library_root)
@@ -460,6 +594,35 @@ pub fn scan_library(library_root: &Path) -> LibraryScan {
             subpath: rel_string(dir, &root),
         });
     }
+    for index in 0..scan.repos.len() {
+        let root = scan.repos[index].root.clone();
+        if skill_metadata::is_valid_skill_dir(&root) {
+            continue;
+        }
+        let standard = skills_in_standard_dirs(&root);
+        if standard.is_empty() {
+            continue;
+        }
+        let mut skipped = Vec::new();
+        scan.skills.retain(|skill| {
+            if skill.repo != index || standard.contains(&skill.dir) {
+                return true;
+            }
+            skipped.extend(skill.subpath.clone());
+            false
+        });
+        for dir in standard {
+            if !scan.skills.iter().any(|skill| skill.dir == dir) {
+                scan.skills.push(RepoSkillDir {
+                    subpath: rel_string(&dir, &root),
+                    dir,
+                    repo: index,
+                });
+            }
+        }
+        skipped.sort();
+        scan.repos[index].skipped = skipped;
+    }
     scan
 }
 
@@ -483,7 +646,7 @@ fn skill_name(dir: &Path, parsed: &skill_metadata::SkillMeta) -> String {
 /// would drop it. The caller holds the repo lock.
 pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
     let library_root = central_repo::skills_dir();
-    let scan = scan_library(&library_root);
+    let mut scan = scan_library(&library_root);
     let mut report = RepoSyncReport {
         repos: scan.repos.len(),
         ..Default::default()
@@ -607,6 +770,24 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         }
     }
 
+    // A skipped folder that already has a record keeps it, shown as before:
+    // only folders the app never recorded are listed as left out.
+    for repo in &mut scan.repos {
+        let root = repo.root.clone();
+        let mut kept = Vec::new();
+        for subpath in std::mem::take(&mut repo.skipped) {
+            let dir = root.join(&subpath);
+            let recorded = store
+                .get_skill_by_central_path(&dir.to_string_lossy())?
+                .is_some();
+            let is_ignored = rel_string(&dir, &library_root)
+                .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)));
+            if !recorded && !is_ignored {
+                kept.push(subpath);
+            }
+        }
+        repo.skipped = kept;
+    }
     remember_repos(&scan.repos)?;
 
     if report.records_changed() {
@@ -941,6 +1122,9 @@ struct KnownRepo {
     /// same repository. Absent (read as `None`) in files written before it
     /// was recorded.
     root_commit: Option<String>,
+    /// See [`RepoInfo::skipped`], as of the last scan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -981,6 +1165,7 @@ fn remember_repos(found: &[RepoInfo]) -> Result<()> {
             origin_url: info.origin_url.clone(),
             branch: info.branch.clone(),
             root_commit: info.root_commit.clone(),
+            skipped: info.skipped.clone(),
         };
         let key = sync_metadata::path_key(&info.rel_path);
         match repos
@@ -1016,6 +1201,9 @@ pub struct LibraryRepo {
     /// For a missing clone: the clones on disk that are the same repository
     /// (see [`same_repository`]), where it can be relinked.
     pub relink_candidates: Vec<String>,
+    /// Skill folders left out of the library, relative to the clone: see
+    /// [`RepoInfo::skipped`]. Folders with a record are not listed.
+    pub skipped: Vec<String>,
 }
 
 /// Whether two clones are the same repository: by first commit when both
@@ -1059,6 +1247,7 @@ pub fn list_repos() -> Vec<LibraryRepo> {
                 branch: r.branch.clone(),
                 missing,
                 relink_candidates,
+                skipped: r.skipped.clone(),
             }
         })
         .collect()
@@ -1220,6 +1409,7 @@ pub fn relink_repo(
         origin_url: info.origin_url.clone(),
         branch: info.branch.clone(),
         root_commit: info.root_commit.clone(),
+        skipped: Vec::new(),
     };
     match same_repository(&old, &new) {
         Some(true) => {}
@@ -1578,8 +1768,8 @@ mod tests {
         write_skill(&ios.join("swiftui-review"), "swiftui-review");
         // Nested SKILL.md inside a skill is content, not a second skill.
         write_skill(&ios.join("swiftui-review/examples/inner"), "inner");
-        // A repository's own tool folder is hidden and skipped.
-        write_skill(&ios.join(".claude/skills/repo-tool"), "repo-tool");
+        // Other hidden folders are skipped.
+        write_skill(&ios.join(".github/repo-tool"), "repo-tool");
         // A skill grouped one level down.
         write_skill(&ios.join("group/deep-skill"), "deep-skill");
         // A clone whose root is the skill.
@@ -1618,6 +1808,166 @@ mod tests {
         assert_eq!(ios_info.branch.as_deref(), Some("main"));
         let single_info = scan.repos.iter().find(|r| r.rel_path == "single").unwrap();
         assert_eq!(single_info.origin_url, None);
+        // Without skills in standard folders nothing is left out.
+        assert!(scan.repos.iter().all(|r| r.skipped.is_empty()));
+    }
+
+    fn scanned(scan: &LibraryScan, repo: &str) -> Vec<String> {
+        let mut found: Vec<String> = scan
+            .skills
+            .iter()
+            .filter(|s| scan.repos[s.repo].rel_path == repo)
+            .map(|s| s.subpath.clone().unwrap_or_default())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_clone_with_skills_in_standard_folders_has_only_those() {
+        let _lib = Library::new();
+        let root = central_repo::skills_dir();
+        // Laid out like Waterball-Software-Academy/skillevol.
+        let repo = clone_at("skillevol", None);
+        let agents = repo.join(".agents/skills");
+        write_skill(&agents.join("skillevol-loop"), "skillevol-loop");
+        write_skill(&agents.join("define-evals"), "define-evals");
+        // An eval fixture inside a skill is its content.
+        write_skill(
+            &agents.join("define-evals/eval/dev/case/before/.agents/skills/demo"),
+            "demo",
+        );
+        // Category folders, down to three levels.
+        write_skill(&agents.join("form/sop"), "sop");
+        write_skill(&agents.join("form/deep/subsop"), "subsop");
+        write_skill(&agents.join("a/b/c/too-deep"), "too-deep");
+        // `.claude/skills` links to the same folder: counted once.
+        fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", repo.join(".claude/skills")).unwrap();
+        // The author's draft outside the standard folders.
+        write_skill(
+            &repo.join("specs/criteria/skillevol-loop"),
+            "skillevol-loop",
+        );
+        // A second standard folder, from an agent the app knows.
+        write_skill(&repo.join(".cursor/skills/cursor-only"), "cursor-only");
+
+        let scan = scan_library(&root);
+        assert_eq!(
+            scanned(&scan, "skillevol"),
+            vec![
+                ".agents/skills/define-evals",
+                ".agents/skills/form/deep/subsop",
+                ".agents/skills/form/sop",
+                ".agents/skills/skillevol-loop",
+                ".cursor/skills/cursor-only",
+            ]
+        );
+        let info = scan
+            .repos
+            .iter()
+            .find(|r| r.rel_path == "skillevol")
+            .unwrap();
+        assert_eq!(info.skipped, vec!["specs/criteria/skillevol-loop"]);
+    }
+
+    #[test]
+    fn standard_folders_under_skills_count_and_the_rest_is_skipped() {
+        let _lib = Library::new();
+        let root = central_repo::skills_dir();
+        let repo = clone_at("catalog", None);
+        write_skill(&repo.join("skills/frontend/design"), "design");
+        write_skill(&repo.join("skills/.curated/pdf"), "pdf");
+        write_skill(&repo.join("template/template-skill"), "template-skill");
+        // A link into part of another standard folder adds nothing twice.
+        fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../skills/frontend", repo.join(".claude/skills")).unwrap();
+
+        let scan = scan_library(&root);
+        assert_eq!(
+            scanned(&scan, "catalog"),
+            vec!["skills/.curated/pdf", "skills/frontend/design"]
+        );
+        let info = scan.repos.iter().find(|r| r.rel_path == "catalog").unwrap();
+        assert_eq!(info.skipped, vec!["template/template-skill"]);
+    }
+
+    #[test]
+    fn a_standard_folder_linked_outside_the_clone_does_not_count() {
+        let lib = Library::new();
+        let root = central_repo::skills_dir();
+        let outside = lib.base.join("elsewhere");
+        write_skill(&outside.join("foreign"), "foreign");
+        let repo = clone_at("mine", None);
+        write_skill(&repo.join("ios/ios-testing"), "ios-testing");
+        fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join(".claude/skills")).unwrap();
+
+        let scan = scan_library(&root);
+        assert_eq!(scanned(&scan, "mine"), vec!["ios/ios-testing"]);
+        assert!(scan.repos[0].skipped.is_empty());
+    }
+
+    #[test]
+    fn a_clone_whose_root_is_the_skill_stays_one_skill() {
+        let _lib = Library::new();
+        let root = central_repo::skills_dir();
+        let repo = clone_at("single", None);
+        write_skill(&repo, "single");
+        write_skill(&repo.join(".agents/skills/helper"), "helper");
+
+        let scan = scan_library(&root);
+        assert_eq!(scanned(&scan, "single"), vec![""]);
+        assert!(scan.repos[0].skipped.is_empty());
+    }
+
+    #[test]
+    fn adding_a_standard_folder_keeps_recorded_skills_and_lists_new_ones() {
+        let mut lib = Library::new();
+        let repo = clone_at("mine", None);
+        let testing = repo.join("ios/ios-testing");
+        write_skill(&testing, "ios-testing");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let before = lib.skill_at(&testing).unwrap();
+
+        // Later the clone gets a standard folder and more skills.
+        let helper = repo.join(".claude/skills/helper");
+        write_skill(&helper, "helper");
+        let fresh = repo.join("ios/ios-new");
+        write_skill(&fresh, "ios-new");
+        let unwanted = repo.join("ios/unwanted");
+        write_skill(&unwanted, "unwanted");
+        ignore_skill_dir_unlocked(&unwanted).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        // The recorded skill is untouched; the new one outside is not added
+        // but listed; an ignored one is not listed.
+        let after = lib.skill_at(&testing).unwrap();
+        assert_eq!(
+            (
+                &after.id,
+                &after.status,
+                &after.source_subpath,
+                after.updated_at
+            ),
+            (
+                &before.id,
+                &before.status,
+                &before.source_subpath,
+                before.updated_at
+            )
+        );
+        assert!(lib.skill_at(&helper).is_some());
+        assert!(lib.skill_at(&fresh).is_none());
+        let listed = list_repos();
+        assert_eq!(listed[0].skipped, vec!["ios/ios-new"]);
+
+        lib.relaunch();
+        assert_eq!(
+            lib.skill_at(&testing).map(|r| r.status),
+            Some("ok".to_string())
+        );
+        assert_eq!(list_repos()[0].skipped, vec!["ios/ios-new"]);
     }
 
     fn metadata_source_type(id: &str) -> String {
@@ -1864,6 +2214,7 @@ mod tests {
                 branch: Some("main".to_string()),
                 missing: false,
                 relink_candidates: Vec::new(),
+                skipped: Vec::new(),
             }]
         );
         assert!(

@@ -334,6 +334,8 @@ export interface LibraryRepo {
   missing: boolean;
   /** For a missing clone: clones in the library that are the same repository. */
   relink_candidates: string[];
+  /** Skill folders left out because the clone has skills in standard folders. */
+  skipped: string[];
 }
 
 /** A name in a clone whose commit holds a skill. */

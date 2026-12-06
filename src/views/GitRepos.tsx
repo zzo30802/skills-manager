@@ -332,6 +332,34 @@ export function GitRepos() {
                     )}
                   </div>
                 )}
+
+                {!repo.missing && repo.skipped.length > 0 && (
+                  <div className="mt-2 pl-[26px]">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-[12px] text-secondary hover:text-primary"
+                      aria-expanded={expanded.has(`skipped:${repo.rel_path}`)}
+                      onClick={() => toggle(`skipped:${repo.rel_path}`)}
+                    >
+                      {expanded.has(`skipped:${repo.rel_path}`) ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                      {t("gitRepos.skipped", { count: repo.skipped.length })}
+                    </button>
+                    {expanded.has(`skipped:${repo.rel_path}`) && (
+                      <div className="mt-1.5 space-y-1" data-testid={`skipped:${repo.rel_path}`}>
+                        <p className="text-[12px] text-muted">{t("gitRepos.skippedHint")}</p>
+                        {repo.skipped.map((path) => (
+                          <p key={path} className="break-all font-mono text-[12px] text-secondary">
+                            {path}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })

@@ -41,6 +41,7 @@ const repo = (rel_path: string, over: Partial<LibraryRepo> = {}): LibraryRepo =>
   branch: "main",
   missing: false,
   relink_candidates: [],
+  skipped: [],
   ...over,
 });
 
@@ -94,6 +95,31 @@ afterEach(async () => {
 });
 
 describe("GitRepos", () => {
+  it("lists the skill folders a clone leaves out, folded until asked", async () => {
+    api.listLibraryRepos.mockResolvedValue([
+      repo("skillevol", { skipped: ["specs/criteria/skillevol-loop"] }),
+      repo("skills-ios"),
+    ]);
+    await render();
+    const toggle = buttonWith('gitRepos.skipped{"count":1}');
+    expect(container.textContent).not.toContain("specs/criteria/skillevol-loop");
+
+    await click(toggle);
+    expect(container.querySelector("[data-testid='skipped:skillevol']")?.textContent).toBe(
+      "gitRepos.skippedHintspecs/criteria/skillevol-loop"
+    );
+    // Only the clone that leaves something out says so.
+    expect(container.textContent?.match(/gitRepos\.skipped\{/g)).toHaveLength(1);
+  });
+
+  it("does not list left-out folders of a missing clone", async () => {
+    api.listLibraryRepos.mockResolvedValue([
+      repo("skillevol", { missing: true, skipped: ["specs/criteria/skillevol-loop"] }),
+    ]);
+    await render();
+    expect(container.textContent).not.toContain("gitRepos.skipped");
+  });
+
   it("lists the skills off the current branch with the branches and tags that have them", async () => {
     api.listHiddenRepoSkills.mockResolvedValue([hiddenSkill]);
     await render();

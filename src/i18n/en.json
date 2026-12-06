@@ -565,7 +565,9 @@
       "synced": "Synced",
       "offDefault": "Not on {{branch}}"
     },
-    "usedBy": "In use: {{names}}"
+    "usedBy": "In use: {{names}}",
+    "skipped": "Skipped: outside standard folders ({{count}})",
+    "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are added."
   },
   "install": {
     "title": "Install Skills",

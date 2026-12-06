@@ -565,7 +565,9 @@
       "synced": "已同步",
       "offDefault": "不在 {{branch}}"
     },
-    "usedBy": "使用中：{{names}}"
+    "usedBy": "使用中：{{names}}",
+    "skipped": "略过：不在标准位置（{{count}}）",
+    "skippedHint": "这个 repo 的标准位置（例如 skills/、.agents/skills）有 skill，所以只加入那些。"
   },
   "install": {
     "title": "安装 Skills",
