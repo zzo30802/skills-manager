@@ -53,6 +53,8 @@ import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { useRevealProjectFolder } from "../hooks/useRevealProjectFolder";
 import { AddSkillsSheet } from "../components/AddSkillsSheet";
+import { useSkillCalls } from "../hooks/useSkillCalls";
+import { isRepoSkill } from "../lib/repoSkill";
 import { AddToRepoDialog } from "../components/AddToRepoDialog";
 import { CardActionMenu } from "../components/CardActionMenu";
 const projectLastUsedAgentsKey = (projectId: string) =>
@@ -1741,6 +1743,7 @@ export function ProjectDetail() {
           centerPath={
             managedSkills.find((managed) => detailSkill.centerSkillIds.includes(managed.id))?.central_path ?? null
           }
+          library={managedSkills}
           onClose={() => setDetailSkill(null)}
         />
       )}
@@ -1847,6 +1850,7 @@ function ProjectSkillDetailPanel({
   docFile,
   centerDocFile,
   centerPath,
+  library,
   onClose,
 }: {
   skill: ProjectSkillGroup;
@@ -1860,9 +1864,12 @@ function ProjectSkillDetailPanel({
   docFile: string | null;
   centerDocFile: string | null;
   centerPath: string | null;
+  library: ManagedSkill[];
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const repoSkill = library.find((managed) => skill.centerSkillIds.includes(managed.id) && isRepoSkill(managed));
+  const calledNames = useSkillCalls(repoSkill?.id ?? null, library);
   const [contentTab, setContentTab] = useState<"local" | "diff" | "center">("local");
   const supportsCenterDiff = skill.centerSkillIds.length > 0;
   const toggleItems: AgentToggleItem[] = targets.map((target) => {
@@ -1913,6 +1920,14 @@ function ProjectSkillDetailPanel({
         onToggle={onToggleAgent}
         showPendingSync={false}
       />
+      {calledNames.length > 0 && (
+        <div className="mt-4" title={t("mySkills.callsHint")}>
+          <h3 className="app-section-title">{t("mySkills.calls")}</h3>
+          <p data-testid="skill-calls" className="mt-1 break-words text-[13px] text-secondary">
+            {calledNames.join(", ")}
+          </p>
+        </div>
+      )}
     </section>
   );
 

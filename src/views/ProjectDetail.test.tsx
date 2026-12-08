@@ -16,6 +16,10 @@ const calls = vi.hoisted(() => ({
   addProjectSkillToRepo: vi.fn(),
   replaceProjectCopyWithLink: vi.fn(),
   updateProjectSkillToCenter: vi.fn(),
+  getSkillCalls: vi.fn(),
+}));
+const library = vi.hoisted(() => ({
+  skills: [] as { id: string; name: string; central_path: string; source_type: string }[],
 }));
 
 // Any other call the page makes resolves to nothing.
@@ -69,9 +73,7 @@ vi.mock("../context/AppContext", () => ({
     new Proxy({} as Record<string, unknown>, {
       get: (_, key) => {
         if (key === "projects") return [project];
-        if (key === "managedSkills") {
-          return [{ id: "c-ios-testing", central_path: "/lib/skills/skills-ios/ios-testing" }];
-        }
+        if (key === "managedSkills") return library.skills;
         if (["presets", "tools", "repoStatuses"].includes(String(key))) return [];
         return vi.fn().mockResolvedValue(undefined);
       },
@@ -114,6 +116,10 @@ beforeEach(() => {
   calls.getSkillDocument.mockResolvedValue({ skill_name: "", filename: "SKILL.md", content: "center" });
   calls.previewAddToRepo.mockReturnValue(new Promise(() => {}));
   calls.updateProjectSkillToCenter.mockResolvedValue(undefined);
+  calls.getSkillCalls.mockResolvedValue({});
+  library.skills = [
+    { id: "c-ios-testing", name: "ios-testing", central_path: "/lib/skills/skills-ios/ios-testing", source_type: "repo" },
+  ];
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -260,6 +266,31 @@ describe("ProjectDetail", () => {
     const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
     await act(async () => heading.click());
     expect(calls.getProjectSkillDocument).toHaveBeenCalledWith("p1", "ios-testing", "cursor");
+  });
+
+  it("lists the skills a deployed Git project skill calls in its detail", async () => {
+    calls.getProjectSkills.mockResolvedValue([projectSkill("ios-testing", "in_sync")]);
+    calls.getProjectSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "x" });
+    calls.getSkillCalls.mockResolvedValue({ "c-ios-testing": ["c-run"], "c-run": ["c-judge"] });
+    library.skills.push(
+      { id: "c-run", name: "run-eval", central_path: "/lib/skills/skills-ios/run-eval", source_type: "repo" },
+      { id: "c-judge", name: "eval-judge", central_path: "/lib/skills/skills-ios/eval-judge", source_type: "repo" }
+    );
+    await render();
+    const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
+    await act(async () => heading.click());
+    expect(document.body.querySelector("[data-testid=skill-calls]")?.textContent).toBe("eval-judge, run-eval");
+  });
+
+  it("has no calls in the detail of a skill only in the project", async () => {
+    calls.getProjectSkills.mockResolvedValue([projectSkill("ios-testing", "project_only")]);
+    calls.getProjectSkillDocument.mockResolvedValue({ skill_name: "ios-testing", filename: "SKILL.md", content: "x" });
+    calls.getSkillCalls.mockResolvedValue({ "c-ios-testing": ["c-ios-testing"] });
+    await render();
+    const heading = [...container.querySelectorAll("h3")].find((h) => h.textContent === "ios-testing")!;
+    await act(async () => heading.click());
+    expect(document.body.querySelector("[data-testid=skill-calls]")).toBeNull();
+    expect(calls.getSkillCalls).not.toHaveBeenCalled();
   });
 
   it.each(["diff", "center"])("shows an empty repo SKILL.md as a document, not as unreadable (%s)", async (tab) => {

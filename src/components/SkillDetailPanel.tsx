@@ -25,7 +25,6 @@ import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-ma
 import { cn, compactHomePath } from "../utils";
 import { getErrorMessage } from "../lib/error";
 import {
-  getSkillCalls,
   getSkillDocument,
   getSourceSkillDocument,
   getSkillSourceDiff,
@@ -54,7 +53,7 @@ import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
-import { callClosure } from "../lib/skillCalls";
+import { useSkillCalls } from "../hooks/useSkillCalls";
 import { useOptionalApp } from "../context/AppContext";
 import { ToggleSwitch } from "./ToggleSwitch";
 
@@ -580,30 +579,7 @@ function SourceDetails({
     skill.update_status === "source_missing"
     && (skill.source_type === "local" || skill.source_type === "import");
   const library = useOptionalApp()?.managedSkills;
-  const repoSkill = isRepoSkill(skill);
-  // The names, with the skill they were read for so another skill's are not shown.
-  const [called, setCalled] = useState<{ id: string; names: string[] } | null>(null);
-  const calledNames = called?.id === skill.id ? called.names : [];
-
-  // Only a hint: a failure leaves the row out.
-  useEffect(() => {
-    if (!repoSkill) return;
-    let cancelled = false;
-    getSkillCalls()
-      .then((calls) => {
-        if (cancelled) return;
-        setCalled({
-          id: skill.id,
-          names: callClosure(skill.id, calls ?? {})
-            .map((id) => library?.find((other) => other.id === id)?.name ?? id)
-            .sort((a, b) => a.localeCompare(b)),
-        });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [skill.id, repoSkill, library]);
+  const calledNames = useSkillCalls(isRepoSkill(skill) ? skill.id : null, library);
 
   const openSource = (url: string) => {
     openUrl(url).catch((error: unknown) => {
