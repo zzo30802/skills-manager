@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderTree, Square, SquareCheck, X } from "lucide-react";
 import { cn } from "../utils";
@@ -21,18 +21,30 @@ interface Props {
  * skills to an Agent or a project both render this, so picking a Source works
  * the same in both.
  */
+/** The menu's width (`w-64`) and the room it keeps from the window's edge, in px. */
+const MENU_WIDTH = 256;
+const EDGE_GAP = 8;
+
 export function SourcePicker({ candidates, selected, onChange, className }: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  // Open toward the side with room: a picker near the right edge (the add
+  // drawer) would otherwise run its menu off the window.
+  const [alignRight, setAlignRight] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const nothingToOffer = candidates.length === 0;
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      // The open menu consumes this Escape: it must not also reach the window
+      // listeners behind it (the add drawer would close).
+      event.stopPropagation();
+      setOpen(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
   const toggle = (key: string) => {
@@ -46,7 +58,12 @@ export function SourcePicker({ candidates, selected, onChange, className }: Prop
     <div className={cn("relative", className)}>
       <button
         type="button"
-        onClick={() => setOpen((wasOpen) => !wasOpen)}
+        ref={triggerRef}
+        onClick={() => {
+          const left = triggerRef.current?.getBoundingClientRect().left ?? 0;
+          setAlignRight(left + MENU_WIDTH + EDGE_GAP > window.innerWidth);
+          setOpen((wasOpen) => !wasOpen);
+        }}
         aria-expanded={open}
         aria-haspopup="true"
         disabled={nothingToOffer}
@@ -66,7 +83,14 @@ export function SourcePicker({ candidates, selected, onChange, className }: Prop
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           {/* overscroll-contain stops a wheel that reaches the end of the list
               from scrolling the page underneath it. */}
-          <div className="absolute left-0 top-full z-50 mt-1 max-h-72 w-64 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface py-1 shadow-2xl">
+          <div
+            data-testid="source-picker-menu"
+            className={cn(
+              "absolute top-full z-50 mt-1 max-h-72 w-64",
+              alignRight ? "right-0" : "left-0",
+              " overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface py-1 shadow-2xl"
+            )}
+          >
             {selected.size > 0 && (
               <button
                 type="button"

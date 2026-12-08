@@ -79,13 +79,36 @@ describe("SourcePicker", () => {
     expect(onChange).toHaveBeenCalledWith(new Set());
   });
 
-  it("closes the menu on Escape", () => {
-    const picker = render();
-    act(() => picker.trigger().click());
-    expect(picker.buttons()).toHaveLength(3);
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    });
-    expect(picker.buttons()).toHaveLength(1);
+  it("closes the menu on Escape without closing what is behind it", () => {
+    const behind = vi.fn();
+    window.addEventListener("keydown", behind);
+    try {
+      const picker = render();
+      act(() => picker.trigger().click());
+      expect(picker.buttons()).toHaveLength(3);
+      act(() => {
+        picker.trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(picker.buttons()).toHaveLength(1);
+      expect(behind).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", behind);
+    }
+  });
+
+  it.each([
+    [100, "left-0"],
+    [900, "right-0"],
+  ])("opens the menu toward the side with room (button at %ipx)", (left, side) => {
+    vi.stubGlobal("innerWidth", 1024);
+    try {
+      const picker = render();
+      vi.spyOn(picker.trigger(), "getBoundingClientRect").mockReturnValue({ left } as DOMRect);
+      act(() => picker.trigger().click());
+      const menu = picker.container.querySelector("[data-testid=source-picker-menu]");
+      expect(menu?.classList.contains(side)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
