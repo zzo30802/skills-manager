@@ -379,6 +379,28 @@ export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos"
 /** For each Git project skill that names others of its clone as `/name`, their ids. */
 export const getSkillCalls = () => invoke<Record<string, string[]>>("get_skill_calls");
 
+/** One side of a Git project skill's changes. */
+export interface RepoSkillDiffList {
+  entries: SkillSourceDiffEntry[];
+  /** More files changed than `entries` lists. */
+  truncated: boolean;
+  /** Why the changes could not be read; `entries` means nothing then. */
+  error: string | null;
+}
+
+export interface RepoSkillChanges {
+  /** The changes not committed, as `git diff HEAD` and untracked files. */
+  mine: RepoSkillDiffList;
+  /**
+   * What the upstream changed since the commit it shares with the branch, as
+   * of the last fetch; null when the branch tracks nothing.
+   */
+  author: (RepoSkillDiffList & { upstream: string; fetched_at: number | null }) | null;
+}
+
+export const getRepoSkillChanges = (skillId: string) =>
+  invoke<RepoSkillChanges>("get_repo_skill_changes", { skillId });
+
 /** One clone's git status, without fetching: `behind` is as of the last fetch. */
 export interface LibraryRepoStatus {
   rel_path: string;

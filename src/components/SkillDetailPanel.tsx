@@ -33,6 +33,7 @@ import {
   revealSkillFolder,
   type ManagedSkill,
   type Project,
+  type RepoSkillDiffList,
   type SkillDocument,
   type SkillFile,
   type SkillFileContent,
@@ -54,10 +55,11 @@ import { resolveRelativePath } from "../lib/relativeLink";
 import { isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 import { useSkillCalls } from "../hooks/useSkillCalls";
+import { useRepoSkillChanges } from "../hooks/useRepoSkillChanges";
 import { useOptionalApp } from "../context/AppContext";
 import { ToggleSwitch } from "./ToggleSwitch";
 
-type ContentTab = "local" | "diff" | "source" | "files";
+type ContentTab = "local" | "diff" | "source" | "mine" | "author" | "files";
 
 interface Props {
   skill: ManagedSkill | null;
@@ -152,8 +154,13 @@ function SkillDetailPanelContent({
     skill.source_type === "git"
     || skill.source_type === "skillssh"
     || ((skill.source_type === "local" || skill.source_type === "import") && !!skill.source_ref);
+  const repoChanges = useRepoSkillChanges(isRepoSkill(skill) ? skill.id : null, `${skill.updated_at}`);
+  const mineChanges = shownChanges(repoChanges?.mine);
+  const authorChanges = shownChanges(repoChanges?.author ?? undefined);
   const contentTab: ContentTab =
-    !supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source")
+    (!supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source"))
+    || (requestedTab === "mine" && !mineChanges)
+    || (requestedTab === "author" && !authorChanges)
       ? "local"
       : requestedTab;
   const localDocVersion = `${skill.id}:${skill.updated_at}`;
@@ -427,6 +434,8 @@ function SkillDetailPanelContent({
           { key: "source" as const, label: t("mySkills.docTabs.source") },
         ]
       : []),
+    ...(mineChanges ? [{ key: "mine" as const, label: changesTabLabel(t, "mine", mineChanges) }] : []),
+    ...(authorChanges ? [{ key: "author" as const, label: changesTabLabel(t, "author", authorChanges) }] : []),
     { key: "files", label: t("mySkills.docTabs.files") },
   ];
 
@@ -440,6 +449,33 @@ function SkillDetailPanelContent({
     body = activeSourceDiff
       ? <SkillSourceDiffViewer entries={activeSourceDiff.entries} truncated={activeSourceDiff.truncated} />
       : sourceDiffFailed ? unavailablePaper : loadingPaper;
+  } else if (contentTab === "mine" && mineChanges) {
+    body = (
+      <RepoChangesBody
+        list={mineChanges}
+        hints={[t("mySkills.repoChanges.mineHint")]}
+        originalSide={t("mySkills.repoChanges.sideOriginal")}
+        updatedSide={t("mySkills.repoChanges.sideMine")}
+      />
+    );
+  } else if (contentTab === "author" && authorChanges && repoChanges?.author) {
+    const { upstream, fetched_at } = repoChanges.author;
+    body = (
+      <RepoChangesBody
+        list={authorChanges}
+        hints={[
+          t("mySkills.repoChanges.authorHint", {
+            upstream,
+            time: fetched_at === null
+              ? t("mySkills.repoChanges.neverFetched")
+              : new Date(fetched_at).toLocaleString(),
+          }),
+          ...(mineChanges && !mineChanges.error ? [t("mySkills.repoChanges.authorAlsoMine")] : []),
+        ]}
+        originalSide={t("mySkills.repoChanges.sideOriginal")}
+        updatedSide={t("mySkills.repoChanges.sideLatest")}
+      />
+    );
   } else if (contentTab === "source") {
     body = activeSourceDoc
       ? <DetailPaper><SkillMarkdown content={activeSourceDoc.content} /></DetailPaper>
@@ -489,6 +525,54 @@ function SkillDetailPanelContent({
       <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
       {body}
     </DetailSheet>
+  );
+}
+
+/** A side of a Git project skill's changes worth a tab: some files changed, or reading them failed. */
+function shownChanges(list: RepoSkillDiffList | undefined): RepoSkillDiffList | null {
+  return list && (list.error || list.entries.length > 0) ? list : null;
+}
+
+function changesTabLabel(
+  t: (key: string, values?: Record<string, unknown>) => string,
+  tab: "mine" | "author",
+  list: RepoSkillDiffList
+) {
+  if (list.error) return t(`mySkills.docTabs.${tab}`);
+  const count = list.truncated ? `${list.entries.length}+` : `${list.entries.length}`;
+  return t(`mySkills.docTabs.${tab}Count`, { count });
+}
+
+function RepoChangesBody({
+  list,
+  hints,
+  originalSide,
+  updatedSide,
+}: {
+  list: RepoSkillDiffList;
+  /** One line each, so no language has to join sentences. */
+  hints: string[];
+  originalSide: string;
+  updatedSide: string;
+}) {
+  return (
+    <div className="space-y-3">
+      <div data-testid="repo-changes-hint" className="space-y-0.5 text-[12px] text-muted">
+        {hints.map((hint) => (
+          <p key={hint}>{hint}</p>
+        ))}
+      </div>
+      {list.error ? (
+        <DetailEmptyPaper icon={CloudOff} text={list.error} />
+      ) : (
+        <SkillSourceDiffViewer
+          entries={list.entries}
+          truncated={list.truncated}
+          originalSide={originalSide}
+          updatedSide={updatedSide}
+        />
+      )}
+    </div>
   );
 }
 

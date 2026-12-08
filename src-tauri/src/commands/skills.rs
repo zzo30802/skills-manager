@@ -15,7 +15,7 @@ use crate::core::{
     install_cancel::InstallCancelRegistry,
     installer, path_guard, repo_library,
     repo_lock::RepoLock,
-    scanner, scenario_service,
+    repo_skill_diff, scanner, scenario_service,
     skill_metadata::{self, is_valid_skill_dir},
     skill_store::{SkillRecord, SkillStore, SkillTargetRecord},
     sync_engine, sync_metadata,
@@ -300,6 +300,35 @@ pub struct SkillSourceDiffEntryDto {
     pub updated_text: Option<String>,
     pub executable_before: bool,
     pub executable_after: bool,
+}
+
+/// Changed files of one side of a Git project skill's changes.
+#[derive(Debug, Serialize)]
+pub struct RepoSkillDiffListDto {
+    pub entries: Vec<SkillSourceDiffEntryDto>,
+    /// More files changed than `entries` lists.
+    pub truncated: bool,
+    /// Why the changes could not be read; `entries` means nothing then.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RepoSkillAuthorDiffDto {
+    /// The branch's upstream, such as `origin/main`.
+    pub upstream: String,
+    /// When the clone was last fetched, in milliseconds.
+    pub fetched_at: Option<i64>,
+    #[serde(flatten)]
+    pub list: RepoSkillDiffListDto,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RepoSkillChangesDto {
+    /// The changes not committed (`git diff HEAD` and untracked files).
+    pub mine: RepoSkillDiffListDto,
+    /// What the upstream changed since the commit it shares with the branch;
+    /// `None` when the branch tracks nothing.
+    pub author: Option<RepoSkillAuthorDiffDto>,
 }
 
 #[derive(Debug, Clone)]
@@ -819,21 +848,151 @@ fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceD
             break;
         }
         let mut entry = entry;
-        if entry.content_kind == "text" {
-            let size = entry.original_text.as_ref().map_or(0, String::len)
-                + entry.updated_text.as_ref().map_or(0, String::len);
-            if text_bytes + size > MAX_DIFF_TEXT_BYTES {
-                entry.content_kind = "omitted".into();
-                entry.original_text = None;
-                entry.updated_text = None;
-            } else {
-                text_bytes += size;
-            }
-        }
+        fit_text_budget(&mut entry, &mut text_bytes);
         entries.push(entry);
     }
 
     SourceDiffEntries { entries, truncated }
+}
+
+/// Keep `entry`'s text if it fits in what is left of [`MAX_DIFF_TEXT_BYTES`]
+/// after `text_bytes`; otherwise list it without its text (`"omitted"`).
+fn fit_text_budget(entry: &mut SkillSourceDiffEntryDto, text_bytes: &mut usize) {
+    if entry.content_kind != "text" {
+        return;
+    }
+    let size = entry.original_text.as_ref().map_or(0, String::len)
+        + entry.updated_text.as_ref().map_or(0, String::len);
+    if *text_bytes + size > MAX_DIFF_TEXT_BYTES {
+        entry.content_kind = "omitted".into();
+        entry.original_text = None;
+        entry.updated_text = None;
+    } else {
+        *text_bytes += size;
+    }
+}
+
+/// The changes git found in a skill as diff entries, within the preview's
+/// text budget.
+fn repo_diff_entries(changes: repo_skill_diff::Changes) -> RepoSkillDiffListDto {
+    use repo_skill_diff::{ChangeKind, Content};
+
+    let side = |content: Content| match content {
+        Content::Bytes(bytes) => classify_diff_bytes(Some(bytes)),
+        Content::TooLarge => ("too_large", None),
+        Content::Absent => ("binary", None),
+    };
+    let mut text_bytes = 0usize;
+    let entries = changes
+        .files
+        .into_iter()
+        .map(|change| {
+            let same_bytes = matches!(
+                (&change.before, &change.after),
+                (Content::Bytes(a), Content::Bytes(b)) if a == b
+            );
+            let (status, content_kind, original_text, updated_text) = match change.kind {
+                ChangeKind::Added => {
+                    let (kind, text) = side(change.after);
+                    ("added", kind, None, text)
+                }
+                ChangeKind::Removed => {
+                    let (kind, text) = side(change.before);
+                    ("removed", kind, text, None)
+                }
+                ChangeKind::Modified if same_bytes => ("modified", "permission_only", None, None),
+                ChangeKind::Modified => {
+                    let (o_kind, o_text) = side(change.before);
+                    let (u_kind, u_text) = side(change.after);
+                    if o_kind == "text" && u_kind == "text" {
+                        ("modified", "text", o_text, u_text)
+                    } else if o_kind == "too_large" || u_kind == "too_large" {
+                        ("modified", "too_large", None, None)
+                    } else {
+                        ("modified", "binary", None, None)
+                    }
+                }
+            };
+            let mut entry = SkillSourceDiffEntryDto {
+                relative_path: change.path,
+                status: status.into(),
+                content_kind: content_kind.into(),
+                original_text,
+                updated_text,
+                executable_before: change.exec_before,
+                executable_after: change.exec_after,
+            };
+            fit_text_budget(&mut entry, &mut text_bytes);
+            entry
+        })
+        .collect();
+    RepoSkillDiffListDto {
+        entries,
+        truncated: changes.truncated,
+        error: None,
+    }
+}
+
+fn repo_diff_list(changes: Result<repo_skill_diff::Changes, String>) -> RepoSkillDiffListDto {
+    match changes {
+        Ok(changes) => repo_diff_entries(changes),
+        Err(error) => RepoSkillDiffListDto {
+            entries: Vec::new(),
+            truncated: false,
+            error: Some(error),
+        },
+    }
+}
+
+/// What changed in a Git project skill: the changes not committed, and what
+/// the remote changed since the commit the branch shares with it, as of the
+/// last fetch. Read-only.
+#[tauri::command]
+pub async fn get_repo_skill_changes(
+    skill_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<RepoSkillChangesDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let skill = store
+            .get_skill_by_id(&skill_id)
+            .map_err(AppError::db)?
+            .ok_or_else(|| AppError::not_found("Skill not found"))?;
+        if skill.source_type != repo_library::SOURCE_TYPE_REPO {
+            return Err(AppError::invalid_input("Not a Git project skill"));
+        }
+        let skill_dir = PathBuf::from(&skill.central_path);
+        if !skill_dir.is_dir() {
+            return Err(AppError::not_found("The skill's folder is not on disk"));
+        }
+        let library = central_repo::skills_dir();
+        let root = repo_library::enclosing_repo_root(&skill_dir, &library)
+            .ok_or_else(|| AppError::not_found("The skill is not in a Git project"))?;
+        let changes = repo_skill_diff::skill_changes(
+            &root,
+            &skill_dir,
+            repo_skill_diff::Limits {
+                max_files: MAX_DIFF_ENTRIES,
+                max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
+            },
+        );
+        let rel = root
+            .strip_prefix(&library)
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let fetched_at = crate::core::repo_fetch::read_state(&store)
+            .remove(&rel)
+            .and_then(|fetch| fetch.succeeded_at);
+        Ok(RepoSkillChangesDto {
+            mine: repo_diff_list(changes.mine),
+            author: changes.remote.map(|remote| RepoSkillAuthorDiffDto {
+                upstream: remote.upstream,
+                fetched_at,
+                list: repo_diff_list(remote.changes),
+            }),
+        })
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -5505,6 +5664,124 @@ mod tests {
         let diff = build_source_diff_entries(&old, &new);
         let paths: Vec<_> = diff.entries.iter().map(|e| (e.relative_path.as_str(), e.content_kind.as_str())).collect();
         assert_eq!(paths, [("changed.bin", "too_large")]);
+    }
+
+    fn git_change(
+        path: &str,
+        kind: repo_skill_diff::ChangeKind,
+        before: repo_skill_diff::Content,
+        after: repo_skill_diff::Content,
+    ) -> repo_skill_diff::FileChange {
+        repo_skill_diff::FileChange {
+            path: path.to_string(),
+            kind,
+            before,
+            after,
+            exec_before: false,
+            exec_after: false,
+        }
+    }
+
+    /// Git's changes read as the same entries the source diff shows.
+    #[test]
+    fn repo_changes_read_as_diff_entries() {
+        use repo_skill_diff::{ChangeKind, Changes, Content};
+        let text = |s: &str| Content::Bytes(s.as_bytes().to_vec());
+        let mut exec = git_change(
+            "run.sh",
+            ChangeKind::Modified,
+            text("echo\n"),
+            text("echo\n"),
+        );
+        exec.exec_after = true;
+        let list = repo_diff_entries(Changes {
+            files: vec![
+                git_change("SKILL.md", ChangeKind::Modified, text("v1\n"), text("v2\n")),
+                git_change("new.md", ChangeKind::Added, Content::Absent, text("new\n")),
+                git_change(
+                    "old.md",
+                    ChangeKind::Removed,
+                    text("old\n"),
+                    Content::Absent,
+                ),
+                git_change(
+                    "big.md",
+                    ChangeKind::Modified,
+                    text("a\n"),
+                    Content::TooLarge,
+                ),
+                git_change(
+                    "logo.bin",
+                    ChangeKind::Modified,
+                    Content::Bytes(vec![0, 1]),
+                    Content::Bytes(vec![0, 2]),
+                ),
+                exec,
+            ],
+            truncated: true,
+        });
+        let rows: Vec<_> = list
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.relative_path.as_str(),
+                    e.status.as_str(),
+                    e.content_kind.as_str(),
+                    e.original_text.as_deref(),
+                    e.updated_text.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("SKILL.md", "modified", "text", Some("v1\n"), Some("v2\n")),
+                ("new.md", "added", "text", None, Some("new\n")),
+                ("old.md", "removed", "text", Some("old\n"), None),
+                ("big.md", "modified", "too_large", None, None),
+                ("logo.bin", "modified", "binary", None, None),
+                ("run.sh", "modified", "permission_only", None, None),
+            ]
+        );
+        assert!(list.entries[5].executable_after);
+        assert!(list.truncated);
+        assert!(list.error.is_none());
+    }
+
+    #[test]
+    fn repo_changes_keep_their_text_within_the_budget() {
+        use repo_skill_diff::{ChangeKind, Changes, Content};
+        let body = "x".repeat(MAX_DIFF_FILE_BYTES);
+        let files = MAX_DIFF_TEXT_BYTES / body.len() + 3;
+        let list = repo_diff_entries(Changes {
+            files: (0..files)
+                .map(|i| {
+                    git_change(
+                        &format!("f{i:02}.md"),
+                        ChangeKind::Added,
+                        Content::Absent,
+                        Content::Bytes(body.as_bytes().to_vec()),
+                    )
+                })
+                .collect(),
+            truncated: false,
+        });
+        let sent: usize = list
+            .entries
+            .iter()
+            .map(|e| e.updated_text.as_ref().map_or(0, String::len))
+            .sum();
+        assert!(sent <= MAX_DIFF_TEXT_BYTES);
+        assert_eq!(list.entries[0].content_kind, "text");
+        assert_eq!(list.entries[files - 1].content_kind, "omitted");
+    }
+
+    #[test]
+    fn repo_changes_that_could_not_be_read_say_why() {
+        let list = repo_diff_list(Err("not a git repository".to_string()));
+        assert!(list.entries.is_empty());
+        assert_eq!(list.error.as_deref(), Some("not a git repository"));
     }
 
     fn skill_files_fixture() -> (TempDir, PathBuf) {

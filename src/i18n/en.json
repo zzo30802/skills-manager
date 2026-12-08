@@ -338,7 +338,11 @@
       "local": "Local",
       "diff": "Diff",
       "source": "Source",
-      "files": "Files"
+      "files": "Files",
+      "mine": "My changes",
+      "mineCount": "My changes ({{count}})",
+      "author": "Author's updates",
+      "authorCount": "Author's updates ({{count}})"
     },
     "sourceDiffUnavailable": "Source content is unavailable right now",
     "sourceDiff": {
@@ -518,6 +522,15 @@
       "repoMissingHint": "Relink or forget {{repo}} in Git Repos",
       "uncommitted": "Uncommitted",
       "uncommittedHint": "Open Git Repos"
+    },
+    "repoChanges": {
+      "mineHint": "Not committed yet. git checkout or git pull in a terminal can overwrite or discard these changes.",
+      "authorHint": "What {{upstream}} changed after your version. Last fetch: {{time}}.",
+      "authorAlsoMine": "You have changes of your own: don't run git pull in a terminal yet.",
+      "neverFetched": "never",
+      "sideOriginal": "Author's original",
+      "sideMine": "Mine",
+      "sideLatest": "Author's latest"
     }
   },
   "gitRepos": {

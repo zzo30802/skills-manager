@@ -82,6 +82,17 @@ describe("SkillSourceDiffViewer", () => {
     act(() => root.render(<SkillSourceDiffViewer entries={entries} truncated />));
     expect(container.textContent).toContain('mySkills.sourceDiff.truncated{"count":4}');
   });
+
+  it("names each side as the library and the source, or as it is told", () => {
+    const label = (which: string) => container.querySelector(`[data-testid=diff-${which}-label]`)?.textContent;
+    act(() => root.render(<SkillSourceDiffViewer entries={[textEntry("a.md")]} />));
+    expect(label("original")).toBe("mySkills.sourceDiff.sideLibrary · a.md");
+    expect(label("updated")).toBe("mySkills.sourceDiff.sideSource · a.md");
+
+    act(() => root.render(<SkillSourceDiffViewer entries={[textEntry("a.md")]} originalSide="Original" updatedSide="Mine" />));
+    expect(label("original")).toBe("Original · a.md");
+    expect(label("updated")).toBe("Mine · a.md");
+  });
 });
 
 describe("DocumentDiffViewer", () => {

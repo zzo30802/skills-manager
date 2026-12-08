@@ -10,6 +10,9 @@ interface Props {
   entries: SkillSourceDiffEntry[];
   /** More files differ than `entries` lists (the backend stops at its limit). */
   truncated?: boolean;
+  /** What each side is, shown above it; the library and the source by default. */
+  originalSide?: string;
+  updatedSide?: string;
   className?: string;
 }
 
@@ -28,8 +31,10 @@ function fitsBudget(entry: SkillSourceDiffEntry): boolean {
   return entry.content_kind !== "text" || !diffExceedsBudget(entry.original_text ?? "", entry.updated_text ?? "");
 }
 
-export function SkillSourceDiffViewer({ entries, truncated = false, className }: Props) {
+export function SkillSourceDiffViewer({ entries, truncated = false, originalSide, updatedSide, className }: Props) {
   const { t } = useTranslation();
+  const originalName = originalSide ?? t("mySkills.sourceDiff.sideLibrary");
+  const updatedName = updatedSide ?? t("mySkills.sourceDiff.sideSource");
   const [openPath, setOpenPath] = useState<string | null>(null);
 
   if (entries.length === 0) {
@@ -106,8 +111,8 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
                 <DocumentDiffViewer
                   original={entry.original_text ?? ""}
                   updated={entry.updated_text ?? ""}
-                  originalLabel={`${t("mySkills.sourceDiff.sideLibrary")} · ${entry.relative_path}`}
-                  updatedLabel={`${t("mySkills.sourceDiff.sideSource")} · ${entry.relative_path}`}
+                  originalLabel={`${originalName} · ${entry.relative_path}`}
+                  updatedLabel={`${updatedName} · ${entry.relative_path}`}
                   className="!space-y-0 !rounded-none !border-0"
                 />
               ) : (

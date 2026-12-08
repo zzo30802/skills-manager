@@ -338,7 +338,11 @@
       "local": "本機",
       "diff": "差異",
       "source": "來源",
-      "files": "檔案"
+      "files": "檔案",
+      "mine": "我的修改",
+      "mineCount": "我的修改（{{count}}）",
+      "author": "作者更新",
+      "authorCount": "作者更新（{{count}}）"
     },
     "sourceDiffUnavailable": "暫時無法讀取來源版本內容",
     "sourceDiff": {
@@ -518,6 +522,15 @@
       "repoMissingHint": "請到 Git Repo 重新關聯或忘記 {{repo}}",
       "uncommitted": "未提交",
       "uncommittedHint": "開啟 Git Repo"
+    },
+    "repoChanges": {
+      "mineHint": "還沒提交。在終端機執行 git checkout、git pull 可能蓋掉或丟掉這些修改。",
+      "authorHint": "{{upstream}} 在你的版本之後的修改。上次 fetch：{{time}}。",
+      "authorAlsoMine": "你也有修改，先別在終端機執行 git pull。",
+      "neverFetched": "從未",
+      "sideOriginal": "作者原版",
+      "sideMine": "我的版本",
+      "sideLatest": "作者最新版"
     }
   },
   "gitRepos": {
