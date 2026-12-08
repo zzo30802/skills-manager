@@ -1,4 +1,5 @@
 import type { ManagedSkill } from "./tauri";
+import { repoRootPath } from "./repoSkill";
 
 export interface SkillSourceInfo {
   /** Grouping unit. Two skills share a key only when they come from the same upstream. */
@@ -152,6 +153,10 @@ const SOURCE_RESOLVERS: Record<string, (ctx: SourceContext) => SkillSourceInfo |
   "well-known": ({ ref, resolved }) => parseSiteRef(ref) || parseSiteRef(resolved),
   local: parseLocalUnlessDetached,
   import: parseLocalUnlessDetached,
+  // A Git project skill's source is its clone in the library: one group per
+  // clone, named after its folder (`skillevol-demo`), even when two clones
+  // share a remote.
+  repo: ({ skill }) => parseLocalRef(repoRootPath(skill)),
 };
 
 export function getSkillSourceInfo(skill: ManagedSkill): SkillSourceInfo {

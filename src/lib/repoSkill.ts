@@ -46,12 +46,20 @@ const lastSegment = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/)
 export function repoFolderName(
   skill: Pick<ManagedSkill, "central_path" | "source_subpath">
 ): string {
+  return lastSegment(repoRootPath(skill));
+}
+
+/**
+ * The clone a Git project skill lives in, by full path: `central_path` with
+ * the skill's path inside the clone taken off.
+ */
+export function repoRootPath(skill: Pick<ManagedSkill, "central_path" | "source_subpath">): string {
   const path = skill.central_path.replace(/[\\/]+$/, "");
   const subpath = skill.source_subpath?.replace(/^[\\/]+|[\\/]+$/g, "");
-  if (!subpath) return lastSegment(path);
+  if (!subpath) return path;
   const depth = subpath.split(/[\\/]/).filter(Boolean).length;
   const parts = path.split(/[\\/]/);
-  return parts[parts.length - 1 - depth] ?? lastSegment(path);
+  return parts.slice(0, Math.max(1, parts.length - depth)).join("/");
 }
 
 /** The folder name a skill deploys under (`target_dir_name` in the backend). */

@@ -32,6 +32,7 @@ import { SourcePicker } from "./SourcePicker";
 import { TagFilterPills } from "./TagFilterPills";
 import { channelLabel, channelsForSkills } from "../lib/skillChannels";
 import { getSkillSourceInfo, sourceCandidates } from "../lib/skillSource";
+import { uncheckedCallees, type SkillCalls } from "../lib/skillCalls";
 
 const VISIBLE_TARGET_ICON_LIMIT = 5;
 
@@ -90,6 +91,21 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
   const [dirNameMap, setDirNameMap] = useState<Record<string, string>>({});
   const [dirNameMapError, setDirNameMapError] = useState(false);
   const [dirNameMapLoading, setDirNameMapLoading] = useState(target.kind === "project");
+  const [calls, setCalls] = useState<SkillCalls>({});
+
+  // Only a hint: without it the sheet works as before.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getSkillCalls()
+      .then((result) => {
+        if (!cancelled) setCalls(result ?? {});
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -322,6 +338,19 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
     }),
     [selectedIds, managedSkills, ctx],
   );
+
+  // Skills the selected ones call but are left out, that can still be added.
+  const missingCallees = useMemo(
+    () =>
+      uncheckedCallees(selectableSelected, calls, (id) => {
+        const skill = managedSkills.find((s) => s.id === id);
+        return !!skill && classifySkill(skill, ctx) === "available";
+      }),
+    [selectableSelected, calls, managedSkills, ctx],
+  );
+
+  const selectCallees = () =>
+    setSelectedIds((prev) => new Set([...prev, ...missingCallees]));
 
   const projectCtx = ctx.kind === "project" ? (ctx as ProjectPickerContext) : null;
   const projectNamesReady = target.kind !== "project" || dirNameMapError || !dirNameMapLoading;
@@ -664,6 +693,28 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
         </div>
 
         <div className="shrink-0 border-t border-border-subtle bg-bg-secondary px-5 py-3">
+          {missingCallees.length > 0 && (
+            <div
+              data-testid="calls-missing"
+              className="mb-2 flex items-start justify-between gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-[12px] text-amber-700 dark:text-amber-300"
+            >
+              <span className="min-w-0 break-words">
+                {t("addFromLibrary.callsMissing", {
+                  names: missingCallees
+                    .map((id) => managedSkills.find((s) => s.id === id)?.name ?? id)
+                    .sort((a, b) => a.localeCompare(b))
+                    .join(", "),
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={selectCallees}
+                className="shrink-0 rounded-md px-2 py-0.5 font-medium hover:bg-amber-500/15"
+              >
+                {t("addFromLibrary.selectCallees")}
+              </button>
+            </div>
+          )}
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="truncate text-[12px] text-muted">
               {selectableSelected.length > 0

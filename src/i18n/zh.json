@@ -330,6 +330,8 @@
     "confirmUnsyncMessage": "将从以下 {{count}} 个 Agent 移除“{{name}}”的同步结果。",
     "sourceType": "来源类型",
     "sourceBranch": "分支 / 标签",
+    "calls": "会调用",
+    "callsHint": "从文件内容检测，可能不完整",
     "sourceSubpath": "子路径",
     "sourceRevision": "版本",
     "docTabs": {
@@ -947,6 +949,8 @@
     "selectedCount": "已选 {{count}} 个",
     "hiddenByFilters": "（其中 {{count}} 个被当前筛选隐藏）",
     "shiftHint": "按住 Shift 点击可批量选择",
+    "callsMissing": "会调用但未选：{{names}}（检测结果，可能不完整）",
+    "selectCallees": "一起选",
     "clearTargets": "清空",
     "searchPlaceholder": "搜索技能库…",
     "emptyLibrary": "技能库为空",

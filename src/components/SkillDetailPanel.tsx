@@ -25,6 +25,7 @@ import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-ma
 import { cn, compactHomePath } from "../utils";
 import { getErrorMessage } from "../lib/error";
 import {
+  getSkillCalls,
   getSkillDocument,
   getSourceSkillDocument,
   getSkillSourceDiff,
@@ -53,6 +54,8 @@ import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
+import { callClosure } from "../lib/skillCalls";
+import { useOptionalApp } from "../context/AppContext";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 type ContentTab = "local" | "diff" | "source" | "files";
@@ -576,6 +579,31 @@ function SourceDetails({
   const missingLocalSource =
     skill.update_status === "source_missing"
     && (skill.source_type === "local" || skill.source_type === "import");
+  const library = useOptionalApp()?.managedSkills;
+  const repoSkill = isRepoSkill(skill);
+  // The names, with the skill they were read for so another skill's are not shown.
+  const [called, setCalled] = useState<{ id: string; names: string[] } | null>(null);
+  const calledNames = called?.id === skill.id ? called.names : [];
+
+  // Only a hint: a failure leaves the row out.
+  useEffect(() => {
+    if (!repoSkill) return;
+    let cancelled = false;
+    getSkillCalls()
+      .then((calls) => {
+        if (cancelled) return;
+        setCalled({
+          id: skill.id,
+          names: callClosure(skill.id, calls ?? {})
+            .map((id) => library?.find((other) => other.id === id)?.name ?? id)
+            .sort((a, b) => a.localeCompare(b)),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [skill.id, repoSkill, library]);
 
   const openSource = (url: string) => {
     openUrl(url).catch((error: unknown) => {
@@ -610,6 +638,14 @@ function SourceDetails({
   }
   if (skill.source_subpath) {
     rows.push({ label: t("mySkills.sourceSubpath"), value: skill.source_subpath, title: skill.source_subpath, mono: true });
+  }
+  if (calledNames.length > 0) {
+    const names = calledNames.join(", ");
+    rows.push({
+      label: t("mySkills.calls"),
+      value: <span data-testid="skill-calls">{names}</span>,
+      title: `${names}\n${t("mySkills.callsHint")}`,
+    });
   }
   if (revision) {
     rows.push({

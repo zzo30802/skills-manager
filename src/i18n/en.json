@@ -330,6 +330,8 @@
     "confirmUnsyncMessage": "Remove \"{{name}}\" from these {{count}} synced agents.",
     "sourceType": "Source type",
     "sourceBranch": "Branch / Tag",
+    "calls": "Calls",
+    "callsHint": "Detected from its files; may be incomplete",
     "sourceSubpath": "Subpath",
     "sourceRevision": "Revision",
     "docTabs": {
@@ -947,6 +949,8 @@
     "selectedCount": "{{count}} selected",
     "hiddenByFilters": "({{count}} hidden by the current filter)",
     "shiftHint": "Shift + click to select a range",
+    "callsMissing": "Calls but not selected: {{names}} (detected, may be incomplete)",
+    "selectCallees": "Select them too",
     "clearTargets": "Clear",
     "searchPlaceholder": "Search the library…",
     "emptyLibrary": "Your library is empty",

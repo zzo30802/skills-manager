@@ -963,6 +963,19 @@ pub async fn list_library_repos() -> Result<Vec<repo_library::LibraryRepo>, AppE
     tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_repos())).await?
 }
 
+/// For each Git project skill that names other skills of its clone as
+/// `/name`, their ids: a hint at what has to be deployed with it.
+#[tauri::command]
+pub async fn get_skill_calls(
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_calls::direct_calls(&store).map_err(AppError::db)
+    })
+    .await?
+}
+
 /// Git status of every clone in the library, without fetching.
 #[tauri::command]
 pub async fn list_library_repo_status(

@@ -1,0 +1,346 @@
+//! Which other skills of the same clone a skill calls, read from its files.
+//!
+//! The skill format has no way to declare that one skill needs another, so a
+//! family of skills (an entry skill that delegates to the rest) can only be
+//! told apart by what its files say. A skill calls another when one of its
+//! Markdown files names it as `/name` and that skill is in the same clone.
+//!
+//! This is a hint and never complete: a skill that picks whom to call while
+//! it runs (`/<chosen-mutator>`) names nobody, and a file that only mentions
+//! another skill reads as a call.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use anyhow::Result;
+use regex::Regex;
+use walkdir::WalkDir;
+
+use super::central_repo;
+use super::repo_library::{self, SOURCE_TYPE_REPO};
+use super::skill_metadata;
+use super::skill_store::SkillStore;
+
+/// Folders in a skill that hold test cases or samples rather than
+/// instructions; their files name skills that are not called.
+const NOT_INSTRUCTIONS: &[&str] = &["eval", "evals", "example", "examples", "test", "tests"];
+
+/// How deep inside a skill its Markdown files are read.
+const MAX_DEPTH: usize = 4;
+
+/// Files larger than this are not read.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// `/name` where the slash starts a word: not a path segment (`a/name`,
+/// `./name`) or a URL.
+static CALL: OnceLock<Regex> = OnceLock::new();
+
+fn call_pattern() -> &'static Regex {
+    CALL.get_or_init(|| Regex::new(r"(?:^|[^\w/.\-])/([A-Za-z0-9][A-Za-z0-9_\-]*)").unwrap())
+}
+
+/// The Markdown files of the skill at `dir` that hold its instructions.
+fn instruction_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut walk = WalkDir::new(dir).max_depth(MAX_DEPTH).into_iter();
+    while let Some(entry) = walk.next() {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if entry.file_type().is_dir() {
+            let skipped = name.starts_with('.')
+                || NOT_INSTRUCTIONS.contains(&name.as_str())
+                // A skill inside a skill is content of its own.
+                || skill_metadata::is_valid_skill_dir(entry.path());
+            if skipped {
+                walk.skip_current_dir();
+            }
+            continue;
+        }
+        let small = entry
+            .metadata()
+            .is_ok_and(|meta| meta.len() <= MAX_FILE_BYTES);
+        if entry.file_type().is_file() && name.ends_with(".md") && small {
+            files.push(entry.into_path());
+        }
+    }
+    files
+}
+
+/// The names `/name` in `text`, lowercased.
+fn called_names(text: &str) -> impl Iterator<Item = String> + '_ {
+    call_pattern()
+        .captures_iter(text)
+        .map(|caps| caps[1].to_lowercase())
+}
+
+/// For every Git project skill on disk that calls another skill of its clone,
+/// the ids of the skills it calls directly, sorted. Skills that call nobody
+/// are left out. Read-only.
+pub fn direct_calls(store: &SkillStore) -> Result<BTreeMap<String, Vec<String>>> {
+    let library = central_repo::skills_dir();
+    // Skills by clone, and within a clone by the names a call can use: the
+    // skill's name and its folder's name.
+    let mut clones: HashMap<PathBuf, HashMap<String, Vec<String>>> = HashMap::new();
+    let mut skills = Vec::new();
+    for record in store.get_all_skills()? {
+        let dir = PathBuf::from(&record.central_path);
+        if record.source_type != SOURCE_TYPE_REPO || !dir.is_dir() {
+            continue;
+        }
+        let Some(root) = repo_library::enclosing_repo_root(&dir, &library) else {
+            continue;
+        };
+        let names = clones.entry(root.clone()).or_default();
+        let folder = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase());
+        for name in [Some(record.name.to_lowercase()), folder]
+            .into_iter()
+            .flatten()
+        {
+            let ids = names.entry(name).or_default();
+            if !ids.contains(&record.id) {
+                ids.push(record.id.clone());
+            }
+        }
+        skills.push((record.id, dir, root));
+    }
+
+    let mut calls = BTreeMap::new();
+    for (id, dir, root) in skills {
+        let names = &clones[&root];
+        let mut called: Vec<String> = Vec::new();
+        for file in instruction_files(&dir) {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            for name in called_names(&text) {
+                for other in names.get(&name).into_iter().flatten() {
+                    if *other != id && !called.contains(other) {
+                        called.push(other.clone());
+                    }
+                }
+            }
+        }
+        if !called.is_empty() {
+            called.sort();
+            calls.insert(id, called);
+        }
+    }
+    Ok(calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::repo_library::sync_repo_skills_unlocked;
+    use crate::core::skill_store::SkillRecord;
+    use std::fs;
+    use tempfile::tempdir;
+
+    struct Library {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        _tmp: tempfile::TempDir,
+        store: SkillStore,
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            central_repo::set_test_base_dir_override(None);
+        }
+    }
+
+    impl Library {
+        fn new() -> Self {
+            let lock = central_repo::test_base_dir_lock();
+            let tmp = tempdir().unwrap();
+            let base = tmp.path().join("base");
+            central_repo::set_test_base_dir_override(Some(base.clone()));
+            fs::create_dir_all(central_repo::skills_dir()).unwrap();
+            let store = SkillStore::new(&base.join("test.db")).unwrap();
+            Library {
+                _lock: lock,
+                _tmp: tmp,
+                store,
+            }
+        }
+
+        fn clone_at(&self, rel: &str) -> PathBuf {
+            let root = central_repo::skills_dir().join(rel);
+            fs::create_dir_all(&root).unwrap();
+            git2::Repository::init(&root).unwrap();
+            root
+        }
+
+        fn id(&self, dir: &Path) -> String {
+            self.store
+                .get_skill_by_central_path(&dir.to_string_lossy())
+                .unwrap()
+                .unwrap()
+                .id
+        }
+
+        fn calls(&self) -> BTreeMap<String, Vec<String>> {
+            direct_calls(&self.store).unwrap()
+        }
+    }
+
+    fn write_skill(dir: &Path, name: &str, body: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\n---\n\n{body}\n"),
+        )
+        .unwrap();
+    }
+
+    fn sorted(mut ids: Vec<String>) -> Vec<String> {
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_skill_calls_the_skills_of_its_clone_it_names_with_a_slash() {
+        let lib = Library::new();
+        let repo = lib.clone_at("family");
+        let skills = repo.join(".agents/skills");
+        let loop_dir = skills.join("family-loop");
+        write_skill(
+            &loop_dir,
+            "family-loop",
+            "1. delegate to SKILL `/family-define`\n2. MUST delegate to SKILL /family-run",
+        );
+        // Rules files count; they name skills chosen in a step.
+        fs::create_dir_all(loop_dir.join("rules")).unwrap();
+        fs::write(
+            loop_dir.join("rules/choose.md"),
+            "chosen mutator: /family-form\n",
+        )
+        .unwrap();
+        // Test cases and samples do not.
+        fs::create_dir_all(loop_dir.join("eval/dev/case")).unwrap();
+        fs::write(loop_dir.join("eval/dev/case/prompt.md"), "/family-sample\n").unwrap();
+        fs::create_dir_all(loop_dir.join("references/examples")).unwrap();
+        fs::write(
+            loop_dir.join("references/examples/good.md"),
+            "/family-sample\n",
+        )
+        .unwrap();
+        // Only Markdown is read.
+        fs::create_dir_all(loop_dir.join("scripts")).unwrap();
+        fs::write(loop_dir.join("scripts/run.sh"), "exec /family-sample\n").unwrap();
+        // Nor do hidden folders.
+        fs::create_dir_all(loop_dir.join(".notes")).unwrap();
+        fs::write(loop_dir.join(".notes/todo.md"), "/family-sample\n").unwrap();
+        // Paths and URLs are not calls; neither is the skill itself.
+        fs::write(
+            loop_dir.join("rules/paths.md"),
+            "see .agents/skills/family-paths, ./family-paths and https://x.test/family-paths, /family-loop\n",
+        )
+        .unwrap();
+        let define = skills.join("family-define");
+        write_skill(&define, "family-define", "run /family-run");
+        let run = skills.join("family-run");
+        write_skill(&run, "family-run", "");
+        let form = skills.join("family-form");
+        write_skill(&form, "family-form", "");
+        write_skill(&skills.join("family-sample"), "family-sample", "");
+        write_skill(&skills.join("family-paths"), "family-paths", "");
+        // A skill of another clone with a name the loop uses is not its callee.
+        let other = lib.clone_at("other");
+        write_skill(&other.join("family-run"), "family-run", "");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        let calls = lib.calls();
+        assert_eq!(
+            calls.get(&lib.id(&loop_dir)).cloned(),
+            Some(sorted(vec![lib.id(&define), lib.id(&run), lib.id(&form)]))
+        );
+        assert_eq!(
+            calls.get(&lib.id(&define)).cloned(),
+            Some(vec![lib.id(&run)])
+        );
+        // Skills that call nobody are left out.
+        assert!(!calls.contains_key(&lib.id(&run)));
+        assert_eq!(calls.len(), 2);
+    }
+
+    #[test]
+    fn a_skill_off_the_checked_out_branch_is_not_a_callee() {
+        let lib = Library::new();
+        let repo = lib.clone_at("mine");
+        let caller = repo.join("caller");
+        write_skill(&caller, "caller", "then /gone");
+        let gone = repo.join("gone");
+        write_skill(&gone, "gone", "");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(lib.calls().len(), 1);
+
+        // The record stays while another branch may have the folder.
+        fs::remove_dir_all(&gone).unwrap();
+        assert!(lib.calls().is_empty());
+    }
+
+    #[test]
+    fn a_call_can_use_the_folder_name_and_any_letter_case() {
+        let lib = Library::new();
+        let repo = lib.clone_at("mine");
+        let caller = repo.join("caller");
+        write_skill(&caller, "caller", "then /Review-Folder");
+        let callee = repo.join("review-folder");
+        write_skill(&callee, "Pretty Name", "");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        assert_eq!(
+            lib.calls().get(&lib.id(&caller)).cloned(),
+            Some(vec![lib.id(&callee)])
+        );
+    }
+
+    #[test]
+    fn a_skill_nested_in_a_skill_and_other_sources_are_not_read() {
+        let lib = Library::new();
+        let repo = lib.clone_at("mine");
+        let outer = repo.join("outer");
+        write_skill(&outer, "outer", "");
+        // A nested SKILL.md is the outer skill's content, not its words.
+        write_skill(&outer.join("bundled/inner"), "inner", "/target");
+        let target = repo.join("target");
+        write_skill(&target, "target", "");
+        // A skill of another source type is not read, even inside a clone.
+        let installed = repo.join("installed");
+        write_skill(&installed, "installed", "/target");
+        lib.store
+            .insert_skill(&SkillRecord {
+                id: "installed".to_string(),
+                name: "installed".to_string(),
+                description: None,
+                source_type: "git".to_string(),
+                source_ref: None,
+                source_ref_resolved: None,
+                source_subpath: None,
+                source_branch: None,
+                source_revision: None,
+                remote_revision: None,
+                central_path: installed.to_string_lossy().to_string(),
+                content_hash: None,
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+                status: "ok".to_string(),
+                update_status: "local_only".to_string(),
+                last_checked_at: None,
+                last_check_error: None,
+            })
+            .unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        assert!(lib.calls().is_empty());
+    }
+}

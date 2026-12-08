@@ -15,6 +15,7 @@ vi.mock("react-i18next", () => ({
 }));
 // The sheet loads SKILL.md on mount; none of that matters here.
 vi.mock("../lib/tauri", () => ({
+  getSkillCalls: vi.fn(() => Promise.resolve({})),
   getSkillDocument: vi.fn(() => new Promise(() => {})),
   getSourceSkillDocument: vi.fn(() => new Promise(() => {})),
   getSkillSourceDiff: vi.fn(() => new Promise(() => {})),
@@ -24,7 +25,8 @@ vi.mock("../lib/tauri", () => ({
 }));
 // AgentIcon reads custom-agent icons from the app context; loading the real
 // module would also start i18n, which reads settings through the tauri mock.
-vi.mock("../context/AppContext", () => ({ useOptionalApp: () => null }));
+const appContext = vi.hoisted(() => ({ value: null as { managedSkills: ManagedSkill[] } | null }));
+vi.mock("../context/AppContext", () => ({ useOptionalApp: () => appContext.value }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("./SkillSourceDiffViewer", () => ({
@@ -281,6 +283,39 @@ describe("SkillDetailPanel for a Git project skill", () => {
     await render(true, repoSkill);
     expect(document.body.textContent).toContain("skills-ios · dev");
     expect(document.body.textContent).not.toContain("mySkills.repo.repoMissingHint");
+  });
+
+  it("lists the skills it calls, directly or not, by name", async () => {
+    vi.mocked(api.getSkillCalls).mockResolvedValueOnce({ demo: ["run"], run: ["judge"], other: ["x"] });
+    appContext.value = {
+      managedSkills: [
+        { ...repoSkill, id: "run", name: "skillevol-run-eval" },
+        { ...repoSkill, id: "judge", name: "skillevol-eval-judge" },
+      ],
+    };
+    try {
+      await render(true, repoSkill);
+      expect(document.body.querySelector("[data-testid=skill-calls]")?.textContent).toBe(
+        "skillevol-eval-judge, skillevol-run-eval"
+      );
+    } finally {
+      appContext.value = null;
+    }
+  });
+
+  it("does not show the last skill's calls while reading the next one's", async () => {
+    vi.mocked(api.getSkillCalls)
+      .mockResolvedValueOnce({ demo: ["run"] })
+      .mockReturnValueOnce(new Promise(() => {}));
+    await render(true, repoSkill);
+    expect(document.body.querySelector("[data-testid=skill-calls]")?.textContent).toBe("run");
+    await render(true, { ...repoSkill, id: "next", name: "next" });
+    expect(document.body.querySelector("[data-testid=skill-calls]")).toBeNull();
+  });
+
+  it("has no calls row when it calls nothing", async () => {
+    await render(true, repoSkill);
+    expect(document.body.textContent).not.toContain("mySkills.calls");
   });
 
   it("points a skill whose clone left the library to Settings", async () => {

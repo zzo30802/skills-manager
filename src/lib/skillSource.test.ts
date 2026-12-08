@@ -44,6 +44,28 @@ describe("sourceCandidates", () => {
     expect(sourceCandidates(skills).at(-1)).toEqual({ key: "unknown", label: null, count: 1 });
   });
 
+  it("groups Git project skills by the clone they live in", () => {
+    const repoSkill = (id: string, central_path: string, source_subpath: string | null) => ({
+      ...skill(id, "https://github.com/me/shared", "repo"),
+      central_path,
+      source_subpath,
+    });
+    expect(
+      sourceCandidates([
+        repoSkill("loop", "/lib/skills/skillevol-demo/.agents/skills/loop", ".agents/skills/loop"),
+        repoSkill("run", "/lib/skills/skillevol-demo/.agents/skills/run", ".agents/skills/run"),
+        // Another clone of the same remote is a group of its own.
+        repoSkill("review", "/lib/skills/team/skills-ios/review", "review"),
+        // A clone whose root is the skill.
+        repoSkill("single", "/lib/skills/single", null),
+      ])
+    ).toEqual([
+      { key: "path:/lib/skills/skillevol-demo", label: "skillevol-demo", count: 2 },
+      { key: "path:/lib/skills/single", label: "single", count: 1 },
+      { key: "path:/lib/skills/team/skills-ios", label: "skills-ios", count: 1 },
+    ]);
+  });
+
   it("has nothing to offer for an empty list", () => {
     expect(sourceCandidates([])).toEqual([]);
   });

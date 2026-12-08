@@ -376,6 +376,8 @@ export interface IgnoredRepoSkill {
 export const rescanLibraryRepos = () => invoke<RepoSyncReport>("rescan_library_repos");
 
 export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos");
+/** For each Git project skill that names others of its clone as `/name`, their ids. */
+export const getSkillCalls = () => invoke<Record<string, string[]>>("get_skill_calls");
 
 /** One clone's git status, without fetching: `behind` is as of the last fetch. */
 export interface LibraryRepoStatus {
