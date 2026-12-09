@@ -3,6 +3,7 @@ pub mod browse;
 pub mod git_backup;
 pub mod projects;
 pub mod repo_adopt;
+pub mod repo_move;
 pub mod scan;
 pub mod presets;
 pub mod settings;

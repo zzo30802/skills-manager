@@ -72,8 +72,10 @@ export function AddSkillsSheet(props: Props) {
   return createPortal(<AddSkillsSheetBody {...props} />, document.body);
 }
 
-function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Props) {
+function AddSkillsSheetBody({ onClose, target, managedSkills: library, onInstalled }: Props) {
   const { t } = useTranslation();
+  // A trial copy moved into the user's own repo is not offered: the copy is.
+  const managedSkills = useMemo(() => library.filter((skill) => !skill.moved_to), [library]);
   const [search, setSearch] = useState("");
   const [tagFilters, setTagFilters] = useState<Set<string>>(new Set());
   // Channels (`source_type`) and Sources (the upstream a skill came from) are

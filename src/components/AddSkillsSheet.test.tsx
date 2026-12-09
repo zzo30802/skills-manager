@@ -61,7 +61,7 @@ const skills = [
 let container: HTMLDivElement;
 let root: Root;
 
-async function render(installed: string[] = []) {
+async function render(installed: string[] = [], library = skills) {
   await act(async () =>
     root.render(
       <AddSkillsSheet
@@ -73,7 +73,7 @@ async function render(installed: string[] = []) {
           agentDisplayName: "Claude Code",
           installedSkillIds: new Set(installed),
         }}
-        managedSkills={skills}
+        managedSkills={library}
         onInstalled={() => {}}
       />
     )
@@ -136,5 +136,12 @@ describe("AddSkillsSheet", () => {
     await clickRow("skillevol-loop");
     expect(notice()).toBeNull();
     expect(document.body.textContent).toContain('addFromLibrary.selectedCount{"count":1}');
+  });
+
+  it("does not offer a trial copy moved into the user's repo", async () => {
+    const moved = { ...repoSkill("moved", "skillevol-moved"), moved_to: "my-skills/ios/skillevol-moved" };
+    await render([], [...skills, moved]);
+    expect(document.body.textContent).toContain("skillevol-loop");
+    expect(document.body.textContent).not.toContain("skillevol-moved");
   });
 });

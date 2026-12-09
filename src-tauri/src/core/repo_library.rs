@@ -231,6 +231,103 @@ fn skills_in_standard_dirs(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Why [`scan_library`] would not find a new skill folder put in `folder` of
+/// the clone at `root`, or would leave the clone's other skills out once it
+/// is there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum FolderProblem {
+    /// Not a plain relative path: an empty part, `.`, `..` or a backslash.
+    Invalid,
+    /// The clone keeps its skills in the standard folders `dirs`, and
+    /// `folder` is in none of them.
+    OutsideStandard { dirs: Vec<String> },
+    /// `folder` is in the standard folder `dir` while the clone's skills are
+    /// elsewhere: the scan would look only there from then on.
+    WouldHideOthers { dir: String },
+    /// A hidden folder, which the scan does not walk.
+    Hidden,
+    /// Deeper than the scan looks.
+    TooDeep,
+    /// Inside a skill or another repository.
+    InsideSkill { path: String },
+}
+
+/// See [`FolderProblem`]. `folder` is relative to `root`, `/`-separated, `""`
+/// for the clone itself; `has_skills` says whether the clone holds skills.
+pub fn folder_problem(
+    library_root: &Path,
+    root: &Path,
+    folder: &str,
+    has_skills: bool,
+) -> Option<FolderProblem> {
+    let parts: Vec<&str> = if folder.is_empty() {
+        Vec::new()
+    } else {
+        folder.split('/').collect()
+    };
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(['\\', '\0']))
+    {
+        return Some(FolderProblem::Invalid);
+    }
+    let hidden = |parts: &[&str]| parts.iter().any(|p| p.starts_with('.'));
+    let standard = skills_in_standard_dirs(root);
+    // The longest standard folder `folder` is in: `skills/.curated` over
+    // `skills`.
+    let in_standard = standard_skill_dirs()
+        .into_iter()
+        .filter(|dir| {
+            let d: Vec<&str> = dir.split('/').collect();
+            parts.len() >= d.len() && parts[..d.len()] == d[..]
+        })
+        .max_by_key(|dir| dir.split('/').count());
+    match in_standard {
+        None if !standard.is_empty() => {
+            let dirs = standard_skill_dirs()
+                .into_iter()
+                .filter(|dir| standard.iter().any(|s| s.starts_with(root.join(dir))))
+                .collect();
+            return Some(FolderProblem::OutsideStandard { dirs });
+        }
+        None => {
+            if hidden(&parts) {
+                return Some(FolderProblem::Hidden);
+            }
+            let depth = rel_string(root, library_root)
+                .map(|rel| rel.split('/').count())
+                .unwrap_or(0);
+            if depth + parts.len() + 1 > MAX_DEPTH {
+                return Some(FolderProblem::TooDeep);
+            }
+        }
+        Some(dir) => {
+            if standard.is_empty() && has_skills {
+                return Some(FolderProblem::WouldHideOthers { dir });
+            }
+            let below = &parts[dir.split('/').count()..];
+            if hidden(below) {
+                return Some(FolderProblem::Hidden);
+            }
+            if below.len() + 1 > STANDARD_DEPTH {
+                return Some(FolderProblem::TooDeep);
+            }
+        }
+    }
+    for i in 1..=parts.len() {
+        let dir = parts[..i]
+            .iter()
+            .fold(root.to_path_buf(), |path, part| path.join(part));
+        if skill_metadata::is_valid_skill_dir(&dir) || is_repo_root(&dir) {
+            return Some(FolderProblem::InsideSkill {
+                path: parts[..i].join("/"),
+            });
+        }
+    }
+    None
+}
+
 /// Hidden entries are never walked: `.git`, the app's `.skills-manager`, the
 /// `.<name>.staged-*` / `.<name>.backup-*` folders of an in-flight swap, and a
 /// repository's own tool folders such as `.claude/skills`, which configure
@@ -976,7 +1073,10 @@ pub fn list_hidden(store: &SkillStore) -> Result<Vec<HiddenRepoSkill>> {
 
 /// Where a skill can be deployed as a link: its recorded agent targets and
 /// the folder of its deploy name in every registered project.
-fn deployment_link_paths(store: &SkillStore, record: &SkillRecord) -> Result<Vec<PathBuf>> {
+pub(crate) fn deployment_link_paths(
+    store: &SkillStore,
+    record: &SkillRecord,
+) -> Result<Vec<PathBuf>> {
     let mut paths: Vec<PathBuf> = store
         .get_targets_for_skill(&record.id)?
         .into_iter()
@@ -1015,7 +1115,7 @@ fn remove_dangling_link_to(link: &Path, central: &Path) -> bool {
 
 /// Point `link`, a symbolic link to `from`, at `to` instead, in one rename so
 /// the link is never absent. Anything else at `link` is left alone.
-fn repoint_link(link: &Path, from: &Path, to: &Path) -> bool {
+pub(crate) fn repoint_link(link: &Path, from: &Path, to: &Path) -> bool {
     if !is_link_to(link, from) {
         return false;
     }
@@ -1718,6 +1818,81 @@ mod tests {
         fs::create_dir_all(library.join(".git")).unwrap();
         assert_eq!(enclosing_repo_root(&library.join("plain"), &library), None);
         assert_eq!(enclosing_repo_root(tmp.path(), &library), None);
+    }
+
+    #[test]
+    fn folder_problem_follows_what_the_scan_finds() {
+        let tmp = tempdir().unwrap();
+        let library = tmp.path().join("skills");
+        let plain = library.join("me/plain");
+        fs::create_dir_all(plain.join(".git")).unwrap();
+        write_skill(&plain.join("android/review"), "review");
+        let check =
+            |root: &Path, folder: &str, has: bool| folder_problem(&library, root, folder, has);
+
+        assert_eq!(check(&plain, "android", true), None);
+        assert_eq!(check(&plain, "ios", true), None, "a new folder");
+        assert_eq!(check(&plain, "", true), None);
+        for bad in ["/ios", "ios/", "a//b", "..", "a/../b", ".", "a\\b"] {
+            assert_eq!(
+                check(&plain, bad, true),
+                Some(FolderProblem::Invalid),
+                "{bad}"
+            );
+        }
+        assert_eq!(check(&plain, ".hidden", true), Some(FolderProblem::Hidden));
+        // me/plain/a/b/c/name is 6 deep below the library; one more is not walked.
+        assert_eq!(check(&plain, "a/b/c", true), None);
+        assert_eq!(check(&plain, "a/b/c/d", true), Some(FolderProblem::TooDeep));
+        assert_eq!(
+            check(&plain, "android/review", true),
+            Some(FolderProblem::InsideSkill {
+                path: "android/review".into()
+            })
+        );
+        fs::create_dir_all(plain.join("vendor/.git")).unwrap();
+        assert_eq!(
+            check(&plain, "vendor/x", true),
+            Some(FolderProblem::InsideSkill {
+                path: "vendor".into()
+            })
+        );
+        assert_eq!(
+            check(&plain, "skills", true),
+            Some(FolderProblem::WouldHideOthers {
+                dir: "skills".into()
+            })
+        );
+
+        let empty = library.join("empty");
+        fs::create_dir_all(empty.join(".git")).unwrap();
+        assert_eq!(check(&empty, "skills", false), None, "nothing to hide yet");
+        assert_eq!(check(&empty, ".claude/skills", false), None);
+
+        let standard = library.join("std");
+        fs::create_dir_all(standard.join(".git")).unwrap();
+        write_skill(&standard.join("skills/ios/loop"), "loop");
+        assert_eq!(check(&standard, "skills/ios", true), None);
+        assert_eq!(check(&standard, "skills/a/b", true), None, "3 levels");
+        assert_eq!(
+            check(&standard, "skills/a/b/c", true),
+            Some(FolderProblem::TooDeep)
+        );
+        assert_eq!(
+            check(&standard, "skills/.x", true),
+            Some(FolderProblem::Hidden)
+        );
+        assert_eq!(
+            check(&standard, "skills/.curated", true),
+            None,
+            "a standard folder may be hidden"
+        );
+        assert_eq!(
+            check(&standard, "ios", true),
+            Some(FolderProblem::OutsideStandard {
+                dirs: vec!["skills".into()]
+            })
+        );
     }
 
     #[test]

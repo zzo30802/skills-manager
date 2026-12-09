@@ -531,6 +531,40 @@
       "sideOriginal": "作者原版",
       "sideMine": "我的版本",
       "sideLatest": "作者最新版"
+    },
+    "moveToRepo": {
+      "action": "搬進我的 repo",
+      "batchAction": "搬進我的 repo ({{count}})",
+      "title": "搬進我的 repo",
+      "repo": "Repo",
+      "folder": "資料夾",
+      "root": "Repo 根目錄",
+      "newFolder": "新資料夾…",
+      "newFolderPlaceholder": "例如 ios",
+      "destination": "搬到：",
+      "note": "試用的 clone 不會被改動，部署會改連到新位置。搬完到 {{repo}} commit。",
+      "noTargets": "技能庫沒有其他 Git Repo 可以搬進去。",
+      "move": "搬 {{count}} 個",
+      "moved": "已搬 {{count}} 個進 {{repo}}，記得 commit。",
+      "taken": "這個資料夾已有：{{names}}",
+      "movedBadge": "已搬到 {{to}}",
+      "movedHint": "已搬到 {{to}}。「從技能庫新增」不會列出這份。",
+      "refusal": {
+        "not_repo_skill": "不是 Git Repo 的 Skill",
+        "missing": "資料夾不見了",
+        "no_remote": "{{repo}} 沒有遠端網址，記不了來源",
+        "no_commit": "{{repo}} 還沒有 commit",
+        "already_moved": "已搬到 {{to}}",
+        "same_name": "技能庫有其他同名 Skill：{{path}}"
+      },
+      "problem": {
+        "invalid": "資料夾路徑不正確",
+        "hidden": "App 不看隱藏資料夾",
+        "too_deep": "太深了，App 找不到",
+        "outside_standard": "這個 repo 的 Skill 放在 {{dirs}}，資料夾要在裡面",
+        "would_hide_others": "放進 {{dir}} 後 App 只看那裡，repo 的其他 Skill 會被略過",
+        "inside_skill": "{{path}} 是 Skill 或另一個 repo"
+      }
     }
   },
   "gitRepos": {

@@ -531,6 +531,40 @@
       "sideOriginal": "Author's original",
       "sideMine": "Mine",
       "sideLatest": "Author's latest"
+    },
+    "moveToRepo": {
+      "action": "Move into my repo",
+      "batchAction": "Move into my repo ({{count}})",
+      "title": "Move into my repo",
+      "repo": "Repo",
+      "folder": "Folder",
+      "root": "Repo root",
+      "newFolder": "New folder…",
+      "newFolderPlaceholder": "e.g. ios",
+      "destination": "Goes to:",
+      "note": "The trial clone stays as it is; deployments link to the new place. Commit in {{repo}} afterwards.",
+      "noTargets": "No other Git repo in the library to move into.",
+      "move": "Move {{count}}",
+      "moved": "Moved {{count}} into {{repo}}. Commit it there.",
+      "taken": "Already in this folder: {{names}}",
+      "movedBadge": "Moved to {{to}}",
+      "movedHint": "Moved to {{to}}. Not offered when adding skills.",
+      "refusal": {
+        "not_repo_skill": "Not a Git repo skill",
+        "missing": "Its folder is missing",
+        "no_remote": "{{repo}} has no remote URL to record",
+        "no_commit": "{{repo}} has no commit yet",
+        "already_moved": "Already moved to {{to}}",
+        "same_name": "The library has another skill of this name: {{path}}"
+      },
+      "problem": {
+        "invalid": "Not a valid folder path",
+        "hidden": "The app does not look in hidden folders",
+        "too_deep": "Too deep for the app to find",
+        "outside_standard": "This repo keeps its skills in {{dirs}}; the folder must be inside",
+        "would_hide_others": "In {{dir}} the app would look only there and leave out the repo's other skills",
+        "inside_skill": "{{path}} is a skill or another repo"
+      }
     }
   },
   "gitRepos": {

@@ -531,6 +531,40 @@
       "sideOriginal": "作者原版",
       "sideMine": "我的版本",
       "sideLatest": "作者最新版"
+    },
+    "moveToRepo": {
+      "action": "移进我的 repo",
+      "batchAction": "移进我的 repo ({{count}})",
+      "title": "移进我的 repo",
+      "repo": "Repo",
+      "folder": "文件夹",
+      "root": "Repo 根目录",
+      "newFolder": "新文件夹…",
+      "newFolderPlaceholder": "例如 ios",
+      "destination": "移到：",
+      "note": "试用的 clone 不会被改动，部署会改连到新位置。移完到 {{repo}} commit。",
+      "noTargets": "技能库没有其他 Git Repo 可以移进去。",
+      "move": "移 {{count}} 个",
+      "moved": "已移 {{count}} 个进 {{repo}}，记得 commit。",
+      "taken": "这个文件夹已有：{{names}}",
+      "movedBadge": "已移到 {{to}}",
+      "movedHint": "已移到 {{to}}。「从技能库添加」不会列出这份。",
+      "refusal": {
+        "not_repo_skill": "不是 Git Repo 的 Skill",
+        "missing": "文件夹不见了",
+        "no_remote": "{{repo}} 没有远程地址，记不了来源",
+        "no_commit": "{{repo}} 还没有 commit",
+        "already_moved": "已移到 {{to}}",
+        "same_name": "技能库有其他同名 Skill：{{path}}"
+      },
+      "problem": {
+        "invalid": "文件夹路径不正确",
+        "hidden": "App 不看隐藏文件夹",
+        "too_deep": "太深了，App 找不到",
+        "outside_standard": "这个 repo 的 Skill 放在 {{dirs}}，文件夹要在里面",
+        "would_hide_others": "放进 {{dir}} 后 App 只看那里，repo 的其他 Skill 会被略过",
+        "inside_skill": "{{path}} 是 Skill 或另一个 repo"
+      }
     }
   },
   "gitRepos": {

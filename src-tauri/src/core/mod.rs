@@ -33,6 +33,7 @@ pub mod scenario_service;
 pub mod skill_auto_updater;
 pub mod skill_calls;
 pub mod skill_metadata;
+pub mod skill_sources;
 pub mod skill_store;
 pub mod skillssh_api;
 pub mod sync_engine;

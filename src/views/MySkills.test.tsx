@@ -105,4 +105,58 @@ describe("MySkills", () => {
     await act(async () => markers()[0].click());
     expect(container.textContent).toContain("git repos page");
   });
+
+  it("marks a trial copy as moved instead of as a same-name clash, and offers no second move", async () => {
+    view.mode = "grid";
+    const trial = { ...skill("loop"), central_path: "/lib/skills/demo/loop", moved_to: "me/mine/ios/loop" };
+    const copy = { ...skill("loop"), id: "copy", central_path: "/lib/skills/me/mine/ios/loop" };
+    app.managedSkills = [trial, copy];
+    app.repoStatuses = [];
+    await render();
+    expect(container.textContent).toContain("mySkills.moveToRepo.movedBadge");
+    expect(container.textContent).not.toContain("mySkills.repo.sameName");
+
+    const menus = [...container.querySelectorAll<HTMLButtonElement>("button[aria-label='mySkills.moreActions']")];
+    expect(menus).toHaveLength(2);
+    const items = async (menu: HTMLButtonElement) => {
+      await act(async () => menu.click());
+      const found = [...document.body.querySelectorAll("button")].map((b) => b.textContent);
+      await act(async () => menu.click());
+      return found;
+    };
+    expect(await items(menus[0])).not.toContain("mySkills.moveToRepo.action");
+    expect(await items(menus[1])).toContain("mySkills.moveToRepo.action");
+  });
+
+  it("still marks two skills of one name that were not moved", async () => {
+    view.mode = "grid";
+    app.managedSkills = [
+      { ...skill("loop"), central_path: "/lib/skills/demo/loop" },
+      { ...skill("loop"), id: "copy", central_path: "/lib/skills/me/mine/ios/loop" },
+    ];
+    app.repoStatuses = [];
+    await render();
+    expect(container.textContent).toContain("mySkills.repo.sameName");
+  });
+
+  it("offers moving the selected Git repo skills that were not moved yet", async () => {
+    view.mode = "grid";
+    app.managedSkills = [
+      { ...skill("trial"), moved_to: "me/mine/ios/trial" },
+      { ...skill("other") },
+    ];
+    app.repoStatuses = [];
+    await render();
+    const selectMode = [...container.querySelectorAll("button")].find((b) => b.textContent === "mySkills.selectMode")!;
+    await act(async () => selectMode.click());
+    const card = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".app-panel")].find((el) => el.textContent?.includes(name))!;
+    const moveAction = () =>
+      [...container.querySelectorAll("button")].some((b) => b.textContent === "mySkills.moveToRepo.batchAction");
+    await act(async () => card("trial").click());
+    expect(container.textContent).toContain("mySkills.selectedCount");
+    expect(moveAction()).toBe(false);
+    await act(async () => card("other").click());
+    expect(moveAction()).toBe(true);
+  });
 });

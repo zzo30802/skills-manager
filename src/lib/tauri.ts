@@ -40,6 +40,8 @@ export interface ManagedSkill {
   targets: SkillTarget[];
   preset_ids: string[];
   tags: string[];
+  /** A Git repo skill moved into another clone: the copy, relative to the library. */
+  moved_to?: string | null;
 }
 
 export interface SkillTarget {
@@ -1065,6 +1067,58 @@ export const addProjectSkillToRepo = (
     folder,
     agents,
   });
+
+export type MoveRefusal =
+  | { code: "not_repo_skill" | "missing" }
+  | { code: "no_remote" | "no_commit"; repo: string }
+  | { code: "already_moved"; to: string }
+  | { code: "same_name"; path: string };
+
+export interface MoveSkillPreview {
+  id: string;
+  name: string;
+  /** The skill's clone, relative to the library; "" when none. */
+  repo: string;
+  refusal: MoveRefusal | null;
+}
+
+export interface MoveTarget {
+  /** Relative to the library. */
+  repo: string;
+  /** Folders that hold skills, relative to the clone ("" = the clone itself); the default first. */
+  folders: string[];
+}
+
+export interface MoveToRepoPreview {
+  skills: MoveSkillPreview[];
+  targets: MoveTarget[];
+}
+
+export type FolderProblem =
+  | { code: "invalid" | "hidden" | "too_deep" }
+  | { code: "outside_standard"; dirs: string[] }
+  | { code: "would_hide_others"; dir: string }
+  | { code: "inside_skill"; path: string };
+
+export interface MoveFolderCheck {
+  problem: FolderProblem | null;
+  /** Skill names already taken in the folder. */
+  taken: string[];
+}
+
+export interface MoveToRepoResult {
+  moved: { id: string; name: string; to: string }[];
+}
+
+export const previewMoveToRepo = (skillIds: string[]) =>
+  invoke<MoveToRepoPreview>("preview_move_to_repo", { skillIds });
+
+export const checkMoveFolder = (skillIds: string[], repo: string, folder: string) =>
+  invoke<MoveFolderCheck>("check_move_folder", { skillIds, repo, folder });
+
+/** Copies the skills into `repo`/`folder`, records their source and relinks their deployments. */
+export const moveSkillsToRepo = (skillIds: string[], repo: string, folder: string) =>
+  invoke<MoveToRepoResult>("move_skills_to_repo", { skillIds, repo, folder });
 
 /** Moves the project's own folder to the Trash and links the repo skill. */
 export const replaceProjectCopyWithLink = (projectId: string, skillRelativePath: string, agent: string) =>

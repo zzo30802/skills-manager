@@ -7,6 +7,7 @@ use std::time::Instant;
 use tauri::State;
 use walkdir::WalkDir;
 
+use crate::commands::repo_move;
 use crate::core::{
     audit_log::AuditDraft,
     central_repo,
@@ -225,6 +226,9 @@ pub struct ManagedSkillDto {
     pub targets: Vec<TargetDto>,
     pub preset_ids: Vec<String>,
     pub tags: Vec<String>,
+    /// For a Git repo skill moved into another clone: the copy, relative to
+    /// the skills directory.
+    pub moved_to: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -400,10 +404,11 @@ pub async fn get_managed_skills(
         let skills = store.get_all_skills().map_err(AppError::db)?;
         let all_targets = store.get_all_targets().map_err(AppError::db)?;
         let tags_map = store.get_tags_map().map_err(AppError::db)?;
+        let moved = repo_move::moved_skills(&skills);
         let count = skills.len();
         let dtos: Vec<ManagedSkillDto> = skills
             .into_iter()
-            .map(|skill| managed_skill_to_dto(&store, skill, &all_targets, &tags_map))
+            .map(|skill| managed_skill_to_dto(&store, skill, &all_targets, &tags_map, &moved))
             .collect();
         let elapsed_ms = start.elapsed().as_millis();
         if should_log_first_or_slow(&GET_MANAGED_SKILLS_FIRST_CALL, elapsed_ms, 100) {
@@ -426,10 +431,11 @@ pub async fn get_skills_for_preset(
             .map_err(AppError::db)?;
         let all_targets = store.get_all_targets().map_err(AppError::db)?;
         let tags_map = store.get_tags_map().map_err(AppError::db)?;
+        let moved = repo_move::moved_skills(&skills);
 
         Ok(skills
             .into_iter()
-            .map(|skill| managed_skill_to_dto(&store, skill, &all_targets, &tags_map))
+            .map(|skill| managed_skill_to_dto(&store, skill, &all_targets, &tags_map, &moved))
             .collect())
     })
     .await?
@@ -2596,6 +2602,7 @@ fn managed_skill_to_dto(
     skill: SkillRecord,
     all_targets: &[SkillTargetRecord],
     tags_map: &std::collections::HashMap<String, Vec<String>>,
+    moved: &std::collections::HashMap<String, String>,
 ) -> ManagedSkillDto {
     let targets = all_targets
         .iter()
@@ -2623,7 +2630,9 @@ fn managed_skill_to_dto(
         .filter(|s| !s.trim().is_empty())
         .or(skill.description);
 
+    let moved_to = moved.get(&skill.id).cloned();
     ManagedSkillDto {
+        moved_to,
         id: skill.id,
         name: skill.name,
         description,
@@ -2658,7 +2667,14 @@ pub fn managed_skill_by_id(
         .ok_or_else(|| AppError::not_found("Skill not found"))?;
     let all_targets = store.get_all_targets().map_err(AppError::db)?;
     let tags_map = store.get_tags_map().map_err(AppError::db)?;
-    Ok(managed_skill_to_dto(store, skill, &all_targets, &tags_map))
+    let moved = repo_move::moved_skills(std::slice::from_ref(&skill));
+    Ok(managed_skill_to_dto(
+        store,
+        skill,
+        &all_targets,
+        &tags_map,
+        &moved,
+    ))
 }
 
 /// Update an installed git-sourced skill.

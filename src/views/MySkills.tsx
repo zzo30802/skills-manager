@@ -20,6 +20,7 @@ import {
   Circle,
   ChevronDown,
   ChevronRight,
+  FolderInput,
   FolderTree,
   Pencil,
   Share2,
@@ -44,6 +45,7 @@ import { SyncDots } from "../components/SyncDots";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
+import { MoveToRepoDialog } from "../components/MoveToRepoDialog";
 import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
@@ -151,6 +153,12 @@ function getToolDisplayName(toolKey: string, tools: ToolInfo[]) {
   return tools.find((tool) => tool.key === toolKey)?.display_name || toolKey;
 }
 
+/** `a/b/c` → `a/b`: where a moved skill's copy sits. */
+function parentPath(path: string) {
+  const cut = path.lastIndexOf("/");
+  return cut > 0 ? path.slice(0, cut) : path;
+}
+
 function centralDirName(skill: ManagedSkill) {
   return skill.central_path.split(/[\\/]/).filter(Boolean).pop() || skill.name;
 }
@@ -202,6 +210,8 @@ export function MySkills() {
   const refreshAfterDeleteRef = useRef<number | null>(null);
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
+  /** The Git repo skills the "Move into my repo" dialog is open for. */
+  const [moveIds, setMoveIds] = useState<string[] | null>(null);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
   const [batchToggling, setBatchToggling] = useState(false);
   const [checkingAll, setCheckingAll] = useState(false);
@@ -449,7 +459,7 @@ export function MySkills() {
       filterMode,
       viewedPreset?.id ?? null,
     ]),
-    escapeEnabled: !batchTagDialogOpen && !batchSyncDialogOpen && !batchDeleteConfirm,
+    escapeEnabled: !batchTagDialogOpen && !batchSyncDialogOpen && !batchDeleteConfirm && moveIds === null,
   });
 
   // Selected skills with no row on screen: the skills of a Source collapsed
@@ -472,7 +482,13 @@ export function MySkills() {
   const batchDeleteMessage = selectedRepoCount > 0
     ? `${hiddenTexts.deleteConfirm} ${t("mySkills.repo.batchNote", { count: selectedRepoCount })}`
     : hiddenTexts.deleteConfirm;
-  const sameNamed = useMemo(() => sameNamedSkills(skills), [skills]);
+  // A trial copy moved into the user's repo is not offered for deploying, so
+  // it does not clash with the copy.
+  const sameNamed = useMemo(() => sameNamedSkills(skills.filter((skill) => !skill.moved_to)), [skills]);
+  const movableSelected = useMemo(
+    () => skills.filter((skill) => selectedIds.has(skill.id) && isRepoSkill(skill) && !skill.moved_to),
+    [skills, selectedIds]
+  );
 
   const selectedSkill = useMemo(
     () => skills.find((skill) => skill.id === detailSkillId) || null,
@@ -1233,6 +1249,14 @@ export function MySkills() {
           disabled: checkingSkillId === skill.id,
           onSelect: () => handleCheckUpdate(skill),
         }]),
+    ...(isRepoSkill(skill) && !skill.moved_to
+      ? [{
+          key: "move",
+          label: t("mySkills.moveToRepo.action"),
+          icon: <FolderInput className="h-3.5 w-3.5" />,
+          onSelect: () => setMoveIds([skill.id]),
+        }]
+      : []),
     ...(canRefresh(skill)
       ? [{
           key: "refresh",
@@ -1254,6 +1278,13 @@ export function MySkills() {
   const statusBadge = (
     skill: ManagedSkill
   ): { label: string; className: string; title?: string } | null => {
+    if (skill.moved_to) {
+      return {
+        label: t("mySkills.moveToRepo.movedBadge", { to: parentPath(skill.moved_to) }),
+        className: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+        title: t("mySkills.moveToRepo.movedHint", { to: skill.moved_to }),
+      };
+    }
     if (isRepoMissingSkill(skill)) {
       return {
         label: t("mySkills.repo.repoMissing"),
@@ -1493,6 +1524,14 @@ export function MySkills() {
               icon: <Tag className="h-3.5 w-3.5" />,
               onSelect: () => setBatchTagDialogOpen(true),
             },
+            ...(movableSelected.length > 0
+              ? [{
+                  key: "move",
+                  label: t("mySkills.moveToRepo.batchAction", { count: movableSelected.length }),
+                  icon: <FolderInput className="h-3.5 w-3.5" />,
+                  onSelect: () => setMoveIds(movableSelected.map((skill) => skill.id)),
+                }]
+              : []),
           ]}
           overflowActions={[
             ...(anyRefreshableSelected
@@ -2137,6 +2176,18 @@ export function MySkills() {
         onClose={() => setBatchTagDialogOpen(false)}
         onApply={handleBatchEditTags}
       />
+
+      {moveIds && (
+        <MoveToRepoDialog
+          skillIds={moveIds}
+          onClose={() => setMoveIds(null)}
+          onMoved={() => {
+            setMoveIds(null);
+            exitMultiSelect();
+            void refreshManagedSkills();
+          }}
+        />
+      )}
 
       <BatchSyncAgentDialog
         open={batchSyncDialogOpen}

@@ -150,7 +150,7 @@ fn refusal_for(
 /// in when they share one, a choice of their folders and the clone itself
 /// when they do not, the clone itself when it has none. `None` when the clone
 /// is one skill.
-fn folders_in(root: &Path, library: &[SkillRecord]) -> Option<Vec<String>> {
+pub(crate) fn folders_in(root: &Path, library: &[SkillRecord]) -> Option<Vec<String>> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for record in library {
         let Ok(rel) = Path::new(&record.central_path).strip_prefix(root) else {
@@ -177,7 +177,7 @@ fn folders_in(root: &Path, library: &[SkillRecord]) -> Option<Vec<String>> {
     Some(folders)
 }
 
-fn join_folder(root: &Path, folder: &str) -> PathBuf {
+pub(crate) fn join_folder(root: &Path, folder: &str) -> PathBuf {
     folder
         .split('/')
         .filter(|part| !part.is_empty())
