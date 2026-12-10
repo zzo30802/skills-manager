@@ -333,6 +333,24 @@ pub struct RepoSkillChangesDto {
     /// What the upstream changed since the commit it shares with the branch;
     /// `None` when the branch tracks nothing.
     pub author: Option<RepoSkillAuthorDiffDto>,
+    /// For a skill moved in from a trial clone: its author's side.
+    pub source: Option<RepoSkillSourceDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RepoSkillSourceDto {
+    /// The author's repository.
+    pub url: String,
+    /// When it was last fetched, in milliseconds.
+    pub fetched_at: Option<i64>,
+    pub change: crate::core::source_tracking::SourceChange,
+    pub tracked: bool,
+    /// The author's version when it was taken → the author's latest; `None`
+    /// before the author's repository is fetched.
+    pub author: Option<RepoSkillDiffListDto>,
+    /// The author's latest → mine; `None` before the author's repository is
+    /// fetched, or when the author deleted the skill.
+    pub compare: Option<RepoSkillDiffListDto>,
 }
 
 #[derive(Debug, Clone)]
@@ -950,9 +968,10 @@ fn repo_diff_list(changes: Result<repo_skill_diff::Changes, String>) -> RepoSkil
     }
 }
 
-/// What changed in a Git project skill: the changes not committed, and what
-/// the remote changed since the commit the branch shares with it, as of the
-/// last fetch. Read-only.
+/// What changed in a Git project skill: the changes not committed, what the
+/// remote changed since the commit the branch shares with it, and for a skill
+/// moved in, what its author changed since and how it differs from the
+/// author's latest, as of the last fetch. Read-only.
 #[tauri::command]
 pub async fn get_repo_skill_changes(
     skill_id: String,
@@ -974,14 +993,22 @@ pub async fn get_repo_skill_changes(
         let library = central_repo::skills_dir();
         let root = repo_library::enclosing_repo_root(&skill_dir, &library)
             .ok_or_else(|| AppError::not_found("The skill is not in a Git project"))?;
-        let changes = repo_skill_diff::skill_changes(
-            &root,
-            &skill_dir,
-            repo_skill_diff::Limits {
-                max_files: MAX_DIFF_ENTRIES,
-                max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
-            },
-        );
+        let limits = repo_skill_diff::Limits {
+            max_files: MAX_DIFF_ENTRIES,
+            max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
+        };
+        let changes = repo_skill_diff::skill_changes(&root, &skill_dir, limits);
+        let source = crate::core::source_tracking::skill_source_diff(
+            &store, &root, &skill_dir, limits,
+        )
+        .map(|diff| RepoSkillSourceDto {
+            url: diff.url,
+            fetched_at: diff.fetched_at,
+            change: diff.change,
+            tracked: diff.tracked,
+            author: diff.author.map(repo_diff_list),
+            compare: diff.compare.map(repo_diff_list),
+        });
         let rel = root
             .strip_prefix(&library)
             .map(|rel| rel.to_string_lossy().replace('\\', "/"))
@@ -996,6 +1023,7 @@ pub async fn get_repo_skill_changes(
                 fetched_at,
                 list: repo_diff_list(remote.changes),
             }),
+            source,
         })
     })
     .await?

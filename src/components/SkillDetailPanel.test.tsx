@@ -414,6 +414,98 @@ describe("SkillDetailPanel for a Git project skill", () => {
     expect(document.body.querySelector("[data-testid=diff]")).toBeNull();
   });
 
+  const moved = (over: Partial<api.RepoSkillSource> = {}): api.RepoSkillSource => ({
+    url: "https://github.com/someone/ios-skills.git",
+    fetched_at: new Date(2026, 11, 10, 8, 0).getTime(),
+    change: { kind: "renamed", to: "skills/swift-review-2" },
+    tracked: true,
+    author: list(["SKILL.md", "rules/new.md"]),
+    compare: list(["SKILL.md"]),
+    ...over,
+  });
+
+  it("shows a moved skill's author's changes since it was moved in, and how mine differs from the latest", async () => {
+    const source = moved();
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+      mine: list(["SKILL.md"]),
+      // My own repo's remote: not the author of a moved skill.
+      author: { ...list(["other.md", "x.md", "y.md"]), upstream: "origin/main", fetched_at: null },
+      source,
+    });
+    await render(true, repoSkill);
+    expect(tabLabels()).toEqual(
+      expect.arrayContaining([
+        'mySkills.docTabs.mineCount{"count":"1"}',
+        'mySkills.docTabs.authorCount{"count":"2"}',
+        'mySkills.docTabs.compareCount{"count":"1"}',
+      ])
+    );
+
+    await act(async () => tab('mySkills.docTabs.authorCount{"count":"2"}').click());
+    let diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
+    expect(diff.textContent).toBe("SKILL.md,rules/new.md");
+    expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideTaken|mySkills.repoChanges.sideLatest");
+    expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toBe(
+      `mySkills.repoChanges.sourceHint${JSON.stringify({
+        source: "someone/ios-skills",
+        time: new Date(source.fetched_at!).toLocaleString(),
+      })}mySkills.repoChanges.sourceRenamed${JSON.stringify({ to: "skills/swift-review-2" })}`
+    );
+
+    await act(async () => tab('mySkills.docTabs.compareCount{"count":"1"}').click());
+    diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
+    expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideLatest|mySkills.repoChanges.sideMine");
+    expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toBe(
+      "mySkills.repoChanges.compareHint"
+    );
+
+    await act(async () => tab('mySkills.docTabs.mineCount{"count":"1"}').click());
+    diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
+    expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideLastCommit|mySkills.repoChanges.sideMine");
+  });
+
+  it("says when the version a moved skill came from is gone, and when it is no longer followed", async () => {
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+      mine: list([]),
+      author: null,
+      source: moved({
+        change: { kind: "missing_source" },
+        tracked: false,
+        author: list([], { error: "The commit the copy was taken from is not in the author's repository" }),
+      }),
+    });
+    await render(true, repoSkill);
+    await act(async () => tab("mySkills.docTabs.author").click());
+    expect(document.body.textContent).toContain("gitRepos.sources.missingSource");
+    expect(document.body.textContent).not.toContain("not in the author's repository");
+    expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toContain(
+      "mySkills.repoChanges.sourceUntracked"
+    );
+  });
+
+  it("shows no author tabs for a moved skill before its author's repository is downloaded", async () => {
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+      mine: list([]),
+      author: { ...list(["other.md"]), upstream: "origin/main", fetched_at: null },
+      source: moved({ change: { kind: "not_fetched" }, fetched_at: null, author: null, compare: null }),
+    });
+    await render(true, repoSkill);
+    expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.author"))).toBe(false);
+    expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.compare"))).toBe(false);
+  });
+
+  it("goes back to the document when my version matches the author's latest again", async () => {
+    vi.mocked(api.getRepoSkillChanges)
+      .mockResolvedValueOnce({ mine: list([]), author: null, source: moved() })
+      .mockResolvedValueOnce({ mine: list([]), author: null, source: moved({ compare: list([]) }) });
+    await render(true, repoSkill);
+    await act(async () => tab('mySkills.docTabs.compareCount{"count":"1"}').click());
+    expect(document.body.querySelector("[data-testid=diff]")).not.toBeNull();
+    await render(true, { ...repoSkill, updated_at: 1 });
+    expect(document.body.querySelector("[data-testid=diff]")).toBeNull();
+    expect(tab("mySkills.docTabs.local").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("goes back to the document when the changes it shows are gone", async () => {
     vi.mocked(api.getRepoSkillChanges)
       .mockResolvedValueOnce({ mine: list(["SKILL.md"]), author: null })

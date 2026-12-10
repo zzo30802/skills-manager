@@ -295,6 +295,152 @@ pub fn skill_changes(root: &Path, skill_dir: &Path, limits: Limits) -> SkillChan
     SkillChanges { mine, remote }
 }
 
+/// What changed from the tree `from` to the tree `to` (each `rev:path`) of
+/// the repository at `root`, with paths relative to the trees.
+pub fn tree_changes(root: &Path, from: &str, to: &str, limits: Limits) -> Result<Changes> {
+    let out = git(
+        root,
+        &[
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            "--no-ext-diff",
+            from,
+            to,
+        ],
+    )?;
+    let side = |mode: u32, sha: &str| {
+        if mode == 0 {
+            Content::Absent
+        } else {
+            blob(root, sha, limits.max_file_bytes)
+        }
+    };
+    let files = parse_raw(&out)
+        .into_iter()
+        .map(|change| FileChange {
+            kind: kind_of(change.status),
+            before: side(change.old_mode, &change.old_sha),
+            after: side(change.new_mode, &change.new_sha),
+            exec_before: is_executable_mode(change.old_mode),
+            exec_after: is_executable_mode(change.new_mode),
+            path: change.path,
+        })
+        .collect();
+    Ok(bounded(files, limits))
+}
+
+/// The tree with no files, as `root` names it.
+pub fn empty_tree(root: &Path) -> Result<String> {
+    let out = git(root, &["hash-object", "-t", "tree", "/dev/null"])?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// git's id and mode of a file on disk, as it would be committed.
+fn disk_object(root: &Path, file: &Path) -> Result<(u32, String)> {
+    let meta = std::fs::symlink_metadata(file)?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(file)?;
+        let mut child = super::repo_status::git_in(root)
+            .args(["hash-object", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("piped");
+            stdin.write_all(target.to_string_lossy().as_bytes())?;
+        }
+        let out = child.wait_with_output()?;
+        anyhow::ensure!(out.status.success(), "git hash-object failed");
+        return Ok((
+            0o120000,
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ));
+    }
+    let mode = if work_file_executable(file) {
+        0o100755
+    } else {
+        0o100644
+    };
+    let path = file.to_string_lossy();
+    let out = git(root, &["hash-object", "--no-filters", "--", &path])?;
+    Ok((mode, String::from_utf8_lossy(&out).trim().to_string()))
+}
+
+/// The tree `tree` (`rev:path`) of the repository at `root` against the
+/// files git sees in the skill at `sub` of the clone at `clone`: `before` is
+/// the tree's side, `after` the files on disk.
+pub fn tree_against_files(
+    root: &Path,
+    tree: &str,
+    clone: &Path,
+    sub: &str,
+    limits: Limits,
+) -> Result<Changes> {
+    let listed = git(root, &["ls-tree", "-r", "-z", tree])?;
+    let mut theirs: std::collections::BTreeMap<String, (u32, String)> = listed
+        .split(|b| *b == 0)
+        .filter_map(|record| {
+            let record = String::from_utf8_lossy(record);
+            let (meta, path) = record.split_once('\t')?;
+            let mut parts = meta.split(' ');
+            let mode = u32::from_str_radix(parts.next()?, 8).ok()?;
+            let sha = parts.nth(1)?.to_string();
+            Some((path.to_string(), (mode, sha)))
+        })
+        .collect();
+    let dir = if sub.is_empty() {
+        clone.to_path_buf()
+    } else {
+        clone.join(sub)
+    };
+    let mut files = Vec::new();
+    for rel in super::skill_sources::skill_files(clone, sub)? {
+        let file = dir.join(&rel);
+        let (mode, sha) = disk_object(root, &file)?;
+        let mine = if mode == 0o120000 {
+            std::fs::read_link(&file).map_or(Content::Absent, |t| {
+                Content::Bytes(t.to_string_lossy().into_owned().into_bytes())
+            })
+        } else {
+            work_file(&file, limits.max_file_bytes)
+        };
+        match theirs.remove(&rel) {
+            Some((their_mode, their_sha)) if their_mode == mode && their_sha == sha => {}
+            Some((their_mode, their_sha)) => files.push(FileChange {
+                path: rel,
+                kind: ChangeKind::Modified,
+                before: blob(root, &their_sha, limits.max_file_bytes),
+                after: mine,
+                exec_before: is_executable_mode(their_mode),
+                exec_after: is_executable_mode(mode),
+            }),
+            None => files.push(FileChange {
+                path: rel,
+                kind: ChangeKind::Added,
+                before: Content::Absent,
+                after: mine,
+                exec_before: false,
+                exec_after: is_executable_mode(mode),
+            }),
+        }
+    }
+    for (path, (mode, sha)) in theirs {
+        files.push(FileChange {
+            path,
+            kind: ChangeKind::Removed,
+            before: blob(root, &sha, limits.max_file_bytes),
+            after: Content::Absent,
+            exec_before: is_executable_mode(mode),
+            exec_after: false,
+        });
+    }
+    Ok(bounded(files, limits))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

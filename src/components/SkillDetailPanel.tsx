@@ -53,13 +53,14 @@ import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { isRepoMissingSkill, isRepoSkill, repoFolderName, repoLabel } from "../lib/repoSkill";
+import { shortRemote } from "../lib/repoStatus";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 import { useSkillCalls } from "../hooks/useSkillCalls";
 import { useRepoSkillChanges } from "../hooks/useRepoSkillChanges";
 import { useOptionalApp } from "../context/AppContext";
 import { ToggleSwitch } from "./ToggleSwitch";
 
-type ContentTab = "local" | "diff" | "source" | "mine" | "author" | "files";
+type ContentTab = "local" | "diff" | "source" | "mine" | "author" | "compare" | "files";
 
 interface Props {
   skill: ManagedSkill | null;
@@ -156,11 +157,16 @@ function SkillDetailPanelContent({
     || ((skill.source_type === "local" || skill.source_type === "import") && !!skill.source_ref);
   const repoChanges = useRepoSkillChanges(isRepoSkill(skill) ? skill.id : null, `${skill.updated_at}`);
   const mineChanges = shownChanges(repoChanges?.mine);
-  const authorChanges = shownChanges(repoChanges?.author ?? undefined);
+  // A skill moved in from a trial clone: "author" is the one it was taken
+  // from, read from the app's copy of their repository.
+  const source = repoChanges?.source ?? null;
+  const authorChanges = shownChanges((source ? source.author : repoChanges?.author) ?? undefined);
+  const compareChanges = shownChanges(source?.compare ?? undefined);
   const contentTab: ContentTab =
     (!supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source"))
     || (requestedTab === "mine" && !mineChanges)
     || (requestedTab === "author" && !authorChanges)
+    || (requestedTab === "compare" && !compareChanges)
       ? "local"
       : requestedTab;
   const localDocVersion = `${skill.id}:${skill.updated_at}`;
@@ -436,6 +442,7 @@ function SkillDetailPanelContent({
       : []),
     ...(mineChanges ? [{ key: "mine" as const, label: changesTabLabel(t, "mine", mineChanges) }] : []),
     ...(authorChanges ? [{ key: "author" as const, label: changesTabLabel(t, "author", authorChanges) }] : []),
+    ...(compareChanges ? [{ key: "compare" as const, label: changesTabLabel(t, "compare", compareChanges) }] : []),
     { key: "files", label: t("mySkills.docTabs.files") },
   ];
 
@@ -454,7 +461,37 @@ function SkillDetailPanelContent({
       <RepoChangesBody
         list={mineChanges}
         hints={[t("mySkills.repoChanges.mineHint")]}
-        originalSide={t("mySkills.repoChanges.sideOriginal")}
+        originalSide={t(source ? "mySkills.repoChanges.sideLastCommit" : "mySkills.repoChanges.sideOriginal")}
+        updatedSide={t("mySkills.repoChanges.sideMine")}
+      />
+    );
+  } else if (contentTab === "author" && authorChanges && source) {
+    const { change } = source;
+    body = (
+      <RepoChangesBody
+        list={authorChanges}
+        error={change.kind === "missing_source" ? t("gitRepos.sources.missingSource") : undefined}
+        hints={[
+          t("mySkills.repoChanges.sourceHint", {
+            source: shortRemote(source.url),
+            time: source.fetched_at === null
+              ? t("mySkills.repoChanges.neverFetched")
+              : new Date(source.fetched_at).toLocaleString(),
+          }),
+          ...(change.kind === "renamed" ? [t("mySkills.repoChanges.sourceRenamed", { to: change.to })] : []),
+          ...(change.kind === "removed" ? [t("mySkills.repoChanges.sourceRemoved")] : []),
+          ...(source.tracked ? [] : [t("mySkills.repoChanges.sourceUntracked")]),
+        ]}
+        originalSide={t("mySkills.repoChanges.sideTaken")}
+        updatedSide={t("mySkills.repoChanges.sideLatest")}
+      />
+    );
+  } else if (contentTab === "compare" && compareChanges) {
+    body = (
+      <RepoChangesBody
+        list={compareChanges}
+        hints={[t("mySkills.repoChanges.compareHint")]}
+        originalSide={t("mySkills.repoChanges.sideLatest")}
         updatedSide={t("mySkills.repoChanges.sideMine")}
       />
     );
@@ -535,7 +572,7 @@ function shownChanges(list: RepoSkillDiffList | undefined): RepoSkillDiffList | 
 
 function changesTabLabel(
   t: (key: string, values?: Record<string, unknown>) => string,
-  tab: "mine" | "author",
+  tab: "mine" | "author" | "compare",
   list: RepoSkillDiffList
 ) {
   if (list.error) return t(`mySkills.docTabs.${tab}`);
@@ -545,11 +582,14 @@ function changesTabLabel(
 
 function RepoChangesBody({
   list,
+  error,
   hints,
   originalSide,
   updatedSide,
 }: {
   list: RepoSkillDiffList;
+  /** Shown instead of `list.error`. */
+  error?: string;
   /** One line each, so no language has to join sentences. */
   hints: string[];
   originalSide: string;
@@ -563,7 +603,7 @@ function RepoChangesBody({
         ))}
       </div>
       {list.error ? (
-        <DetailEmptyPaper icon={CloudOff} text={list.error} />
+        <DetailEmptyPaper icon={CloudOff} text={error ?? list.error} />
       ) : (
         <SkillSourceDiffViewer
           entries={list.entries}

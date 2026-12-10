@@ -342,7 +342,9 @@
       "mine": "我的修改",
       "mineCount": "我的修改（{{count}}）",
       "author": "作者更新",
-      "authorCount": "作者更新（{{count}}）"
+      "authorCount": "作者更新（{{count}}）",
+      "compare": "跟作者比",
+      "compareCount": "跟作者比（{{count}}）"
     },
     "sourceDiffUnavailable": "暂时无法读取来源版本内容",
     "sourceDiff": {
@@ -532,7 +534,14 @@
       "neverFetched": "从未",
       "sideOriginal": "作者原版",
       "sideMine": "我的版本",
-      "sideLatest": "作者最新版"
+      "sideLatest": "作者最新版",
+      "sourceHint": "{{source}} 在你搬来之后的修改。上次检查：{{time}}。",
+      "sourceRenamed": "作者把它移到 {{to}}。",
+      "sourceRemoved": "作者已删除这个 skill。",
+      "sourceUntracked": "已不再追踪，不会提醒。",
+      "sideTaken": "搬来时的作者版",
+      "sideLastCommit": "上次提交",
+      "compareHint": "作者最新版和你的版本差在哪，你的修改也算在内。"
     },
     "moveToRepo": {
       "action": "移进我的 repo",

@@ -398,6 +398,20 @@ export interface RepoSkillChanges {
    * of the last fetch; null when the branch tracks nothing.
    */
   author: (RepoSkillDiffList & { upstream: string; fetched_at: number | null }) | null;
+  /** For a skill moved in from a trial clone: its author's side. */
+  source: RepoSkillSource | null;
+}
+
+export interface RepoSkillSource {
+  /** The author's repository. */
+  url: string;
+  fetched_at: number | null;
+  change: SourceChange;
+  tracked: boolean;
+  /** The author's version when moved in → the author's latest; null before the first fetch. */
+  author: RepoSkillDiffList | null;
+  /** The author's latest → mine; null before the first fetch, or when the author deleted it. */
+  compare: RepoSkillDiffList | null;
 }
 
 export const getRepoSkillChanges = (skillId: string) =>

@@ -342,7 +342,9 @@
       "mine": "My changes",
       "mineCount": "My changes ({{count}})",
       "author": "Author's updates",
-      "authorCount": "Author's updates ({{count}})"
+      "authorCount": "Author's updates ({{count}})",
+      "compare": "Vs author",
+      "compareCount": "Vs author ({{count}})"
     },
     "sourceDiffUnavailable": "Source content is unavailable right now",
     "sourceDiff": {
@@ -532,7 +534,14 @@
       "neverFetched": "never",
       "sideOriginal": "Author's original",
       "sideMine": "Mine",
-      "sideLatest": "Author's latest"
+      "sideLatest": "Author's latest",
+      "sourceHint": "What {{source}} changed since you moved it in. Last checked: {{time}}.",
+      "sourceRenamed": "The author moved it to {{to}}.",
+      "sourceRemoved": "The author deleted this skill.",
+      "sourceUntracked": "Not followed: no reminders.",
+      "sideTaken": "Author's version when moved",
+      "sideLastCommit": "Last commit",
+      "compareHint": "How the author's latest differs from your version, your changes included."
     },
     "moveToRepo": {
       "action": "Move into my repo",

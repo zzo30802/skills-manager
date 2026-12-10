@@ -26,6 +26,7 @@ use super::central_repo;
 use super::git_command::git_command;
 use super::repo_fetch::{self, FetchRecord};
 use super::repo_library;
+use super::repo_skill_diff;
 use super::repo_status::{git, git_in};
 use super::skill_calls;
 use super::skill_metadata;
@@ -558,8 +559,9 @@ fn changed_files(cache: &Path, from: &str, to: &str, path: &str) -> Result<usize
     Ok(out.split(|b| *b == 0).filter(|p| !p.is_empty()).count())
 }
 
-/// Where git sees the skill at `path` moved to between `from` and `to`: the
-/// folder its `SKILL.md` was renamed into.
+/// Where the skill at `path` moved to between `from` and `to`: the folder
+/// git sees its `SKILL.md` renamed into, else the one most of its other
+/// files were renamed into, else a skill new next to it with the same name.
 fn renamed_to(cache: &Path, from: &str, to: &str, path: &str) -> Result<Option<String>> {
     let out = git(
         cache,
@@ -574,18 +576,59 @@ fn renamed_to(cache: &Path, from: &str, to: &str, path: &str) -> Result<Option<S
             to,
         ],
     )?;
+    let prefix = format!("{path}/");
+    let mut folders: BTreeMap<String, usize> = BTreeMap::new();
     let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
     while let (Some(_status), Some(old), Some(new)) = (fields.next(), fields.next(), fields.next())
     {
         let (old, new) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
-        if MARKERS.iter().any(|marker| old == join(path, marker)) {
-            let folder = parent_of(&new).to_string();
-            if folder != path {
-                return Ok(Some(folder));
-            }
+        let Some(rel) = old.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(folder) = new.strip_suffix(rel).and_then(|f| f.strip_suffix('/')) else {
+            continue;
+        };
+        if folder == path {
+            continue;
+        }
+        if MARKERS.contains(&rel) {
+            return Ok(Some(folder.to_string()));
+        }
+        *folders.entry(folder.to_string()).or_default() += 1;
+    }
+    let mut by_count: Vec<(String, usize)> = folders.into_iter().collect();
+    by_count.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (folder, _) in by_count {
+        if skill_tree(cache, to, &folder)?.is_some() {
+            return Ok(Some(folder));
         }
     }
-    Ok(None)
+
+    // By name, among the skills new next to it.
+    let parent = parent_of(path);
+    let folder = path.rsplit('/').next().unwrap_or(path);
+    let before = skills_in(cache, from, parent)?;
+    let Some(marker) = before.get(folder) else {
+        return Ok(None);
+    };
+    let after = skills_in(cache, to, parent)?;
+    let added: Vec<(&String, &String)> = after
+        .iter()
+        .filter(|(f, _)| !before.contains_key(*f))
+        .collect();
+    if added.is_empty() {
+        return Ok(None);
+    }
+    let mut specs = vec![at(from, marker)];
+    specs.extend(added.iter().map(|(_, m)| at(to, m)));
+    let bodies = batch_read(cache, &specs)?;
+    let name = |i: usize, folder: &str| skill_name(bodies[i].as_deref(), folder).to_lowercase();
+    let old_name = name(0, folder);
+    Ok(added
+        .iter()
+        .enumerate()
+        .find(|(i, (f, _))| name(i + 1, f) == old_name)
+        .map(|(_, (f, _))| join(parent, f)))
 }
 
 // ---------------------------------------------------------------------------
@@ -983,6 +1026,97 @@ pub fn list_updates(store: &SkillStore) -> Vec<RepoSourceUpdates> {
             }
         })
         .collect()
+}
+
+/// A moved skill against its author's repository, for its detail.
+#[derive(Debug)]
+pub struct SourceDiff {
+    pub url: String,
+    pub fetched_at: Option<i64>,
+    pub change: SourceChange,
+    pub tracked: bool,
+    /// The author's version when it was taken → the author's latest. `None`
+    /// before the author's repository is fetched.
+    pub author: Option<Result<repo_skill_diff::Changes, String>>,
+    /// The author's latest → my files. `None` before the author's repository
+    /// is fetched, or when the author deleted the skill.
+    pub compare: Option<Result<repo_skill_diff::Changes, String>>,
+}
+
+/// The skill at `skill_dir` in the clone at `root` against its author's
+/// repository, as last fetched; `None` when it was not moved in.
+pub fn skill_source_diff(
+    store: &SkillStore,
+    root: &Path,
+    skill_dir: &Path,
+    limits: repo_skill_diff::Limits,
+) -> Option<SourceDiff> {
+    let rel = repo_library::rel_string(skill_dir, root)?;
+    let file = match skill_sources::read(root) {
+        Ok(file) => file,
+        Err(err) => {
+            log::warn!("source tracking: {err:#}");
+            return None;
+        }
+    };
+    let entry = file.skills.into_iter().find(|entry| entry.path == rel)?;
+    let key = url_key(&entry.source.url);
+    let fetch = read_fetch_state(store).remove(&key);
+    let repo = repo_library::rel_string(root, &central_repo::skills_dir()).unwrap_or_default();
+    let tracked = !read_tracking(store)
+        .untracked
+        .contains(&format!("{repo}/{rel}"));
+    let cache = cache_path(&key);
+    let latest = is_cache(&cache)
+        .then(|| {
+            let latest_ref = match &entry.source.branch {
+                Some(branch) => format!("refs/remotes/origin/{branch}"),
+                None => HEAD_REF.to_string(),
+            };
+            commit_of(&cache, &latest_ref)
+        })
+        .flatten();
+    let source = &entry.source;
+    let (change, author, compare) = match &latest {
+        None => (SourceChange::NotFetched, None, None),
+        Some(latest) => {
+            let (change, _) = change_of(&cache, &source.commit, latest, &source.path);
+            let from = at(&source.commit, &source.path);
+            let read = |to: String| {
+                repo_skill_diff::tree_changes(&cache, &from, &to, limits)
+                    .map_err(|err| format!("{err:#}"))
+            };
+            let now_at = match &change {
+                SourceChange::Renamed { to } => Some(to.clone()),
+                SourceChange::Removed => None,
+                _ => Some(source.path.clone()),
+            };
+            let author = match &change {
+                SourceChange::MissingSource => Err(
+                    "The commit the copy was taken from is not in the author's repository"
+                        .to_string(),
+                ),
+                SourceChange::Error { message } => Err(message.clone()),
+                SourceChange::Removed => repo_skill_diff::empty_tree(&cache)
+                    .map_err(|err| format!("{err:#}"))
+                    .and_then(read),
+                _ => read(at(latest, now_at.as_deref().unwrap_or_default())),
+            };
+            let compare = now_at.map(|path| {
+                repo_skill_diff::tree_against_files(&cache, &at(latest, &path), root, &rel, limits)
+                    .map_err(|err| format!("{err:#}"))
+            });
+            (change, Some(author), compare)
+        }
+    };
+    Some(SourceDiff {
+        url: entry.source.url,
+        fetched_at: fetch.and_then(|f| f.succeeded_at),
+        change,
+        tracked,
+        author,
+        compare,
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -1482,5 +1616,191 @@ mod tests {
         ]);
         env.fetch();
         assert_eq!(env.new_skills(), vec![("skills/e".to_string(), vec![])]);
+    }
+
+    const LIMITS: repo_skill_diff::Limits = repo_skill_diff::Limits {
+        max_files: 100,
+        max_file_bytes: 1024 * 1024,
+    };
+
+    impl Env {
+        fn diff(&self, name: &str) -> Option<SourceDiff> {
+            skill_source_diff(
+                &self.store,
+                &self.mine(),
+                &self.mine().join("ios").join(name),
+                LIMITS,
+            )
+        }
+    }
+
+    /// Path and kind of each change, as `A path`, `D path` or `M path`.
+    fn listed(changes: &Option<Result<repo_skill_diff::Changes, String>>) -> Vec<String> {
+        let changes = changes.as_ref().expect("read").as_ref().expect("no error");
+        changes
+            .files
+            .iter()
+            .map(|f| {
+                let kind = match f.kind {
+                    repo_skill_diff::ChangeKind::Added => "A",
+                    repo_skill_diff::ChangeKind::Removed => "D",
+                    repo_skill_diff::ChangeKind::Modified => "M",
+                };
+                format!("{kind} {}", f.path)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_detail_shows_what_the_author_changed_and_how_mine_differs_from_the_latest() {
+        use std::os::unix::fs::PermissionsExt;
+        let env = Env::new();
+        env.author(&[
+            ("skills/a/run.sh", Some("echo")),
+            ("skills/a/same.md", Some("same")),
+        ]);
+        std::os::unix::fs::symlink("same.md", env.work().join("skills/a/link.md")).unwrap();
+        env.author(&[]);
+        env.take("a");
+        let mine = env.mine().join("ios/a");
+        fs::remove_file(mine.join("link.md")).unwrap();
+        std::os::unix::fs::symlink("same.md", mine.join("link.md")).unwrap();
+        fs::write(mine.join("SKILL.md"), skill_md("a", "My way.")).unwrap();
+        fs::write(mine.join("mine.md"), "mine").unwrap();
+        fs::set_permissions(mine.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        env.author(&[
+            ("skills/a/SKILL.md", Some(&skill_md("a", "Does more."))),
+            ("skills/a/extra.md", Some("extra")),
+        ]);
+        env.fetch();
+
+        let diff = env.diff("a").unwrap();
+        assert_eq!(diff.change, SourceChange::Changed { files: 2 });
+        assert!(diff.tracked);
+        assert_eq!(listed(&diff.author), vec!["M SKILL.md", "A extra.md"]);
+        assert_eq!(
+            listed(&diff.compare),
+            vec!["M SKILL.md", "D extra.md", "A mine.md", "M run.sh"],
+            "same.md and the link are the same"
+        );
+    }
+
+    #[test]
+    fn a_renamed_skill_is_compared_where_the_author_moved_it() {
+        let env = Env::new();
+        env.take("b");
+        env.author_mv("skills/b", "skills/b2");
+        env.author(&[(
+            "skills/b2/SKILL.md",
+            Some(&skill_md("b", "Moved and changed.")),
+        )]);
+        env.fetch();
+        let diff = env.diff("b").unwrap();
+        assert_eq!(
+            diff.change,
+            SourceChange::Renamed {
+                to: "skills/b2".to_string()
+            }
+        );
+        assert_eq!(listed(&diff.author), vec!["M SKILL.md"]);
+        assert_eq!(listed(&diff.compare), vec!["M SKILL.md"]);
+    }
+
+    #[test]
+    fn a_skill_the_author_deleted_shows_every_file_gone_and_nothing_to_compare() {
+        let env = Env::new();
+        env.take("c");
+        env.author(&[("skills/c/SKILL.md", None)]);
+        env.fetch();
+        let diff = env.diff("c").unwrap();
+        assert_eq!(diff.change, SourceChange::Removed);
+        assert_eq!(listed(&diff.author), vec!["D SKILL.md"]);
+        assert!(diff.compare.is_none());
+    }
+
+    #[test]
+    fn the_detail_waits_for_the_first_fetch_and_is_none_for_a_skill_not_moved_in() {
+        let env = Env::new();
+        env.take("a");
+        let diff = env.diff("a").unwrap();
+        assert_eq!(diff.change, SourceChange::NotFetched);
+        assert!(diff.author.is_none());
+        assert!(diff.compare.is_none());
+
+        fs::create_dir_all(env.mine().join("ios/own")).unwrap();
+        fs::write(
+            env.mine().join("ios/own/SKILL.md"),
+            skill_md("own", "Mine."),
+        )
+        .unwrap();
+        assert!(env.diff("own").is_none());
+
+        set_tracked(&env.store, "mine/ios/a", false).unwrap();
+        assert!(!env.diff("a").unwrap().tracked);
+    }
+
+    #[test]
+    fn the_detail_says_when_the_source_commit_is_gone_but_still_compares() {
+        let env = Env::new();
+        env.take("a");
+        let mut file = skill_sources::read(&env.mine()).unwrap();
+        file.skills[0].source.commit = "1".repeat(40);
+        skill_sources::write(&env.mine(), &file).unwrap();
+        fs::write(env.mine().join("ios/a/mine.md"), "mine").unwrap();
+        env.fetch();
+        let diff = env.diff("a").unwrap();
+        assert_eq!(diff.change, SourceChange::MissingSource);
+        assert!(matches!(diff.author, Some(Err(_))));
+        assert_eq!(listed(&diff.compare), vec!["A mine.md"]);
+    }
+
+    #[test]
+    fn a_skill_moved_with_a_new_skill_md_is_found_by_its_other_files() {
+        let env = Env::new();
+        env.author(&[(
+            "skills/b/notes.md",
+            Some("Long notes that stay the same.\n"),
+        )]);
+        env.take("b");
+        env.author_mv("skills/b", "skills/renamed");
+        env.author(&[(
+            "skills/renamed/SKILL.md",
+            Some(&skill_md("renamed", "Rewritten from scratch.")),
+        )]);
+        env.fetch();
+        assert_eq!(
+            env.change("b"),
+            SourceChange::Renamed {
+                to: "skills/renamed".to_string()
+            }
+        );
+        assert_eq!(env.new_skills(), Vec::new());
+    }
+
+    #[test]
+    fn a_skill_the_author_split_follows_its_skill_md() {
+        let env = Env::new();
+        env.author(&[
+            ("skills/b/one.md", Some("Reference one, long enough.\n")),
+            ("skills/b/two.md", Some("Reference two, long enough.\n")),
+        ]);
+        env.take("b");
+        let work = env.work();
+        fs::create_dir_all(work.join("skills/core")).unwrap();
+        fs::create_dir_all(work.join("skills/refs")).unwrap();
+        run(&work, &["mv", "skills/b/SKILL.md", "skills/core/SKILL.md"]);
+        run(&work, &["mv", "skills/b/one.md", "skills/refs/one.md"]);
+        run(&work, &["mv", "skills/b/two.md", "skills/refs/two.md"]);
+        env.author(&[(
+            "skills/refs/SKILL.md",
+            Some(&skill_md("refs", "References.")),
+        )]);
+        env.fetch();
+        assert_eq!(
+            env.change("b"),
+            SourceChange::Renamed {
+                to: "skills/core".to_string()
+            }
+        );
     }
 }
