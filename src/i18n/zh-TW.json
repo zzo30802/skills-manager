@@ -521,7 +521,9 @@
       "repoMissing": "Repo 遺失",
       "repoMissingHint": "請到 Git Repo 重新關聯或忘記 {{repo}}",
       "uncommitted": "未提交",
-      "uncommittedHint": "開啟 Git Repo"
+      "uncommittedHint": "開啟 Git Repo",
+      "authorUpdate": "作者有更新",
+      "authorUpdateHint": "開啟 Git Repo"
     },
     "repoChanges": {
       "mineHint": "還沒提交。在終端機執行 git checkout、git pull 可能蓋掉或丟掉這些修改。",
@@ -616,7 +618,26 @@
     },
     "usedBy": "使用中：{{names}}",
     "skipped": "略過：不在標準位置（{{count}}）",
-    "skippedHint": "這個 repo 的標準位置（例如 skills/、.agents/skills）有 skill，所以只加入那些。"
+    "skippedHint": "這個 repo 的標準位置（例如 skills/、.agents/skills）有 skill，所以只加入那些。",
+    "sources": {
+      "author": "作者：{{source}}",
+      "lastChecked": "上次檢查：{{time}}",
+      "fetchFailed": "無法下載作者的 repo：{{error}}",
+      "notFetched": "還沒下載作者的 repo",
+      "none": "沒有新的更新",
+      "changed": "{{count}} 個檔案有更新",
+      "renamed": "作者改名為 {{to}}",
+      "removed": "作者已刪除",
+      "missingSource": "作者的 repo 裡已沒有搬來時的版本",
+      "error": "無法讀取：{{error}}",
+      "newCalled": "新增 {{name}}，{{by}} 會呼叫",
+      "otherNew": "其他新增（{{count}}）",
+      "seen": "已看過",
+      "untrack": "不再追蹤",
+      "retrack": "恢復追蹤",
+      "untracked": "不再追蹤（{{count}}）",
+      "readError": "無法讀取 .skill-sources.json：{{error}}"
+    }
   },
   "install": {
     "title": "安裝 Skill",

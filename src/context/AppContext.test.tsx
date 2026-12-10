@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   batchUpdateSkills: vi.fn(),
   applyPresetToDefault: vi.fn(),
   listLibraryRepoStatus: vi.fn(),
+  listSourceUpdates: vi.fn(),
   fetchLibraryRepos: vi.fn(),
   rescanLibraryRepos: vi.fn(),
 }));
@@ -58,6 +59,7 @@ beforeEach(() => {
   api.checkAppUpdate.mockReturnValue(new Promise(() => {}));
   api.checkAllSkillUpdates.mockReturnValue(new Promise(() => {}));
   api.listLibraryRepoStatus.mockResolvedValue([]);
+  api.listSourceUpdates.mockResolvedValue([]);
   api.fetchLibraryRepos.mockResolvedValue(false);
   api.rescanLibraryRepos.mockResolvedValue({});
   container = document.createElement("div");

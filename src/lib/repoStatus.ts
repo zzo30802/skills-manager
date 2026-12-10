@@ -64,3 +64,9 @@ export function repoBadges(status: LibraryRepoStatus): RepoBadge[] {
   }
   return [...offDefault, ...badges];
 }
+
+/** `owner/repo` for a GitHub-style remote, the URL itself otherwise. */
+export function shortRemote(url: string): string {
+  const match = url.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/);
+  return match ? match[1] : url;
+}

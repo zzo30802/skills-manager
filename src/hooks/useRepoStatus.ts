@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri";
-import type { LibraryRepoStatus, RepoSyncReport } from "../lib/tauri";
+import type { LibraryRepoStatus, RepoSourceUpdates, RepoSyncReport } from "../lib/tauri";
 
 /** Whether a scan of the library's clones changed a skill record. */
 function recordsChanged(report: RepoSyncReport): boolean {
@@ -10,7 +10,8 @@ function recordsChanged(report: RepoSyncReport): boolean {
 }
 
 /**
- * The git status of the clones in the library, kept current: fetched at
+ * The git status of the clones in the library, and what the authors of the
+ * skills moved out of them did since, kept current: fetched at
  * launch, scanned (and fetched when due) when the window gets focus, and
  * re-read by the caller after a file change. Fetching is only ever started by
  * those two events and the Refresh button, never by a status change: a fetch
@@ -18,6 +19,7 @@ function recordsChanged(report: RepoSyncReport): boolean {
  */
 export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
   const [repoStatuses, setRepoStatuses] = useState<LibraryRepoStatus[]>([]);
+  const [sourceUpdates, setSourceUpdates] = useState<RepoSourceUpdates[]>([]);
   const latestRead = useRef(0);
   const shownRead = useRef(0);
   const launched = useRef(false);
@@ -26,11 +28,19 @@ export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
 
   const refreshRepoStatus = useCallback(async () => {
     const read = ++latestRead.current;
-    const statuses = await api.listLibraryRepoStatus();
+    const [statuses, updates] = await Promise.all([
+      api.listLibraryRepoStatus(),
+      // Only reminders: failing to read them must not hide the status.
+      api.listSourceUpdates().catch((error: unknown) => {
+        console.error("Failed to read the authors' updates:", error);
+        return null;
+      }),
+    ]);
     // Reads can finish out of order; an older one must not win.
     if (read < shownRead.current) return;
     shownRead.current = read;
     setRepoStatuses(statuses);
+    if (updates) setSourceUpdates(updates);
   }, []);
 
   const fetchInBackground = useCallback(
@@ -90,5 +100,5 @@ export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
     };
   }, [onRecordsChanged, readInBackground, fetchInBackground]);
 
-  return { repoStatuses, refreshRepoStatus };
+  return { repoStatuses, sourceUpdates, refreshRepoStatus };
 }

@@ -32,6 +32,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cn } from "../utils";
+import { skillsWithAuthorUpdates } from "../lib/sourceUpdates";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -180,11 +181,13 @@ export function MySkills() {
     projects,
     refreshProjects,
     repoStatuses,
+    sourceUpdates,
   } = useApp();
   const uncommittedIds = useMemo(
     () => new Set(repoStatuses.flatMap((status) => status.changed_skill_ids)),
     [repoStatuses]
   );
+  const authorUpdateIds = useMemo(() => skillsWithAuthorUpdates(sourceUpdates), [sourceUpdates]);
   const [viewMode, setViewMode, groupBySource, setGroupBySource] = useSkillViewMode();
   // Grouping is a view preference, so it persists; which groups are open is
   // session state, because a group the user expanded once is not a statement
@@ -1751,7 +1754,10 @@ export function MySkills() {
                     <p className="text-[13px] leading-[18px] text-muted truncate">
                       {skill.description || "—"}
                     </p>
-                    {((badge && !showUpdatePill) || conflictIds.has(skill.id) || uncommittedIds.has(skill.id)) && (
+                    {((badge && !showUpdatePill) ||
+                      conflictIds.has(skill.id) ||
+                      uncommittedIds.has(skill.id) ||
+                      authorUpdateIds.has(skill.id)) && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         {uncommittedIds.has(skill.id) && (
                           <button
@@ -1760,6 +1766,15 @@ export function MySkills() {
                             title={t("mySkills.repo.uncommittedHint")}
                           >
                             {t("mySkills.repo.uncommitted")}
+                          </button>
+                        )}
+                        {authorUpdateIds.has(skill.id) && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                            className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[13px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
+                            title={t("mySkills.repo.authorUpdateHint")}
+                          >
+                            {t("mySkills.repo.authorUpdate")}
                           </button>
                         )}
                         {conflictIds.has(skill.id) && (
@@ -1932,6 +1947,15 @@ export function MySkills() {
                       title={t("mySkills.repo.uncommittedHint")}
                     >
                       {t("mySkills.repo.uncommitted")}
+                    </button>
+                  )}
+                  {authorUpdateIds.has(skill.id) && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                      className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[12px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
+                      title={t("mySkills.repo.authorUpdateHint")}
+                    >
+                      {t("mySkills.repo.authorUpdate")}
                     </button>
                   )}
                   {conflictIds.has(skill.id) && (

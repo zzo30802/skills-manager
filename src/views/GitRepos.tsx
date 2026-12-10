@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, GitBranch, Link2, Loader2, RefreshCw } from 
 import { useApp } from "../context/AppContext";
 import { getErrorMessage } from "../lib/error";
 import * as api from "../lib/tauri";
-import { isOffDefault, repoBadges, type RepoBadgeTone } from "../lib/repoStatus";
+import { isOffDefault, repoBadges, shortRemote, type RepoBadgeTone } from "../lib/repoStatus";
 import type {
   HiddenRepoSkill,
   IgnoredRepoSkill,
@@ -14,14 +14,9 @@ import type {
 } from "../lib/tauri";
 import { cn } from "../utils";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { SourceUpdates } from "../components/SourceUpdates";
 
 const smallButton = "app-button-secondary h-7 shrink-0 gap-1.5 px-2.5 py-0 text-[12px]";
-
-/** `owner/repo` for a GitHub-style remote, the URL itself otherwise. */
-function shortRemote(url: string): string {
-  const match = url.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/);
-  return match ? match[1] : url;
-}
 
 /** Whether `path` is `root` or inside it. */
 const isWithin = (path: string, root: string) =>
@@ -50,7 +45,7 @@ const BADGE_TONE: Record<RepoBadgeTone, string> = {
  */
 export function GitRepos() {
   const { t } = useTranslation();
-  const { managedSkills, refreshManagedSkills, repoStatuses, refreshRepoStatus } = useApp();
+  const { managedSkills, refreshManagedSkills, repoStatuses, sourceUpdates, refreshRepoStatus } = useApp();
   const [repos, setRepos] = useState<LibraryRepo[]>([]);
   const [hidden, setHidden] = useState<HiddenRepoSkill[]>([]);
   const [ignored, setIgnored] = useState<IgnoredRepoSkill[]>([]);
@@ -103,6 +98,11 @@ export function GitRepos() {
     for (const skill of hidden) out.set(skill.repo, [...(out.get(skill.repo) ?? []), skill]);
     return out;
   }, [hidden]);
+
+  const skillNames = useMemo(
+    () => new Map(managedSkills.map((skill) => [skill.id, skill.name])),
+    [managedSkills]
+  );
 
   const refLabel = (ref: SkillRef) => {
     if (ref.kind === "head") return t("gitRepos.refHead");
@@ -255,6 +255,19 @@ export function GitRepos() {
                     {t("gitRepos.usedBy", { names: users.join(", ") })}
                   </p>
                 )}
+
+                {!repo.missing &&
+                  sourceUpdates
+                    .filter((updates) => updates.repo === repo.rel_path)
+                    .map((updates) => (
+                      <SourceUpdates
+                        key={updates.repo}
+                        updates={updates}
+                        names={skillNames}
+                        run={run}
+                        busy={busy}
+                      />
+                    ))}
 
                 {repo.missing && (
                   <div className="mt-2 space-y-1.5 pl-[26px]">

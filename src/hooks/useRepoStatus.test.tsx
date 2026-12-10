@@ -2,11 +2,12 @@
 import { StrictMode, act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LibraryRepoStatus } from "../lib/tauri";
+import type { LibraryRepoStatus, RepoSourceUpdates } from "../lib/tauri";
 import { useRepoStatus } from "./useRepoStatus";
 
 const api = vi.hoisted(() => ({
   listLibraryRepoStatus: vi.fn(),
+  listSourceUpdates: vi.fn(),
   fetchLibraryRepos: vi.fn(),
   rescanLibraryRepos: vi.fn(),
 }));
@@ -30,11 +31,16 @@ let container: HTMLDivElement;
 let root: Root;
 
 function Probe() {
-  const { repoStatuses, refreshRepoStatus } = useRepoStatus(onRecordsChanged);
+  const { repoStatuses, sourceUpdates, refreshRepoStatus } = useRepoStatus(onRecordsChanged);
   useEffect(() => {
     refresh = refreshRepoStatus;
   }, [refreshRepoStatus]);
-  return <p>{repoStatuses.map((s) => s.rel_path).join(",")}</p>;
+  return (
+    <>
+      <p>{repoStatuses.map((s) => s.rel_path).join(",")}</p>
+      <i>{sourceUpdates.map((s) => s.repo).join(",")}</i>
+    </>
+  );
 }
 
 const render = () =>
@@ -59,6 +65,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => {});
   api.listLibraryRepoStatus.mockResolvedValue([]);
+  api.listSourceUpdates.mockResolvedValue([]);
   api.fetchLibraryRepos.mockResolvedValue(false);
   api.rescanLibraryRepos.mockResolvedValue(unchanged);
   onRecordsChanged.mockResolvedValue(undefined);
@@ -180,6 +187,20 @@ describe("useRepoStatus", () => {
       await first;
     });
     expect(container.textContent).toBe("new");
+  });
+
+  it("reads the authors' updates with the status, and keeps the last ones when that read fails", async () => {
+    const updates = (repo: string) => [{ repo, error: null, authors: [] }] as RepoSourceUpdates[];
+    api.listLibraryRepoStatus.mockResolvedValue([status("ios")]);
+    api.listSourceUpdates.mockResolvedValue(updates("mine"));
+    await render();
+    expect(container.querySelector("i")?.textContent).toBe("mine");
+
+    api.listLibraryRepoStatus.mockResolvedValue([status("ios"), status("android")]);
+    api.listSourceUpdates.mockRejectedValue(new Error("locked"));
+    await act(() => refresh());
+    expect(container.querySelector("p")?.textContent).toBe("ios,android");
+    expect(container.querySelector("i")?.textContent).toBe("mine");
   });
 
   it("stops listening when unmounted", async () => {

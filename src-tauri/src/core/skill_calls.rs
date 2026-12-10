@@ -72,8 +72,23 @@ fn instruction_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Whether the file at `rel` (relative to a skill, `/`-separated) is read
+/// for calls, as [`instruction_files`] picks them on disk. A skill inside the
+/// skill is left to the caller, who knows where they are.
+pub(crate) fn is_instruction_path(rel: &str) -> bool {
+    let parts: Vec<String> = rel.split('/').map(str::to_lowercase).collect();
+    let Some((file, dirs)) = parts.split_last() else {
+        return false;
+    };
+    parts.len() <= MAX_DEPTH
+        && file.ends_with(".md")
+        && !dirs
+            .iter()
+            .any(|dir| dir.starts_with('.') || NOT_INSTRUCTIONS.contains(&dir.as_str()))
+}
+
 /// The names `/name` in `text`, lowercased.
-fn called_names(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn called_names(text: &str) -> impl Iterator<Item = String> + '_ {
     call_pattern()
         .captures_iter(text)
         .map(|caps| caps[1].to_lowercase())
@@ -342,5 +357,44 @@ mod tests {
         sync_repo_skills_unlocked(&lib.store).unwrap();
 
         assert!(lib.calls().is_empty());
+    }
+
+    #[test]
+    fn a_path_in_a_tree_is_read_as_the_files_on_disk_are() {
+        let lib = Library::new();
+        let dir = lib.clone_at("r").join("s");
+        let paths = [
+            "SKILL.md",
+            "rules/a.md",
+            "a/b/c/d.md",
+            "a/b/c/d/e.md",
+            "notes.txt",
+            "Evals/case.md",
+            "examples/x.md",
+            ".hidden/x.md",
+        ];
+        for path in paths {
+            let file = dir.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "x").unwrap();
+        }
+        let mut on_disk: Vec<String> = instruction_files(&dir)
+            .into_iter()
+            .map(|f| {
+                f.strip_prefix(&dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        on_disk.sort();
+        let mut in_tree: Vec<String> = paths
+            .iter()
+            .filter(|p| is_instruction_path(p))
+            .map(|p| p.to_string())
+            .collect();
+        in_tree.sort();
+        assert_eq!(in_tree, vec!["SKILL.md", "a/b/c/d.md", "rules/a.md"]);
+        assert_eq!(in_tree, on_disk);
     }
 }

@@ -4,12 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MySkills } from "./MySkills";
-import type { LibraryRepoStatus, ManagedSkill } from "../lib/tauri";
+import type { LibraryRepoStatus, ManagedSkill, RepoSourceUpdates, TrackedSkill } from "../lib/tauri";
 
 const view = vi.hoisted(() => ({ mode: "grid" }));
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
   repoStatuses: [] as Partial<LibraryRepoStatus>[],
+  sourceUpdates: [] as RepoSourceUpdates[],
 }));
 
 // Any call the page makes on load resolves to nothing.
@@ -64,6 +65,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.managedSkills = [skill("edited"), skill("clean")];
   app.repoStatuses = [{ rel_path: "ios", changed_skill_ids: ["edited"] }];
+  app.sourceUpdates = [];
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -103,6 +105,56 @@ describe("MySkills", () => {
     expect(card?.textContent).toContain("edited");
     expect(card?.textContent).not.toContain("clean");
     await act(async () => markers()[0].click());
+    expect(container.textContent).toContain("git repos page");
+  });
+
+  it.each(["grid", "list"])("marks the moved skills the author updated since last seen, in the %s view", async (mode) => {
+    view.mode = mode;
+    app.managedSkills = [skill("updated"), skill("seen"), skill("unfollowed"), skill("same")];
+    app.repoStatuses = [];
+    const tracked = (id: string, over: Partial<TrackedSkill>): TrackedSkill => ({
+      path: `ios/${id}`,
+      key: `mine/ios/${id}`,
+      skill_id: id,
+      author_path: `skills/${id}`,
+      change: { kind: "changed", files: 1 },
+      fingerprint: `changed:${id}`,
+      seen: false,
+      tracked: true,
+      ...over,
+    });
+    app.sourceUpdates = [
+      {
+        repo: "mine",
+        error: null,
+        authors: [
+          {
+            url: "https://github.com/someone/ios-skills.git",
+            branch: "main",
+            latest: "abc",
+            fetched_at: 1,
+            fetch_error: null,
+            skills: [
+              tracked("updated", {}),
+              tracked("seen", { seen: true }),
+              tracked("unfollowed", { tracked: false }),
+              tracked("same", { change: { kind: "unchanged" }, fingerprint: null }),
+            ],
+            new_skills: [],
+          },
+        ],
+      },
+    ];
+    await render();
+    const pills = () =>
+      [...container.querySelectorAll("button")].filter((b) => b.textContent === "mySkills.repo.authorUpdate");
+    expect(pills()).toHaveLength(1);
+    let card: HTMLElement | null = pills()[0];
+    while (card && !/updated|seen|unfollowed|same/.test(card.textContent?.replace("mySkills.repo.authorUpdate", "") ?? ""))
+      card = card.parentElement;
+    expect(card?.textContent).toContain("updated");
+    expect(card?.textContent).not.toContain("unfollowed");
+    await act(async () => pills()[0].click());
     expect(container.textContent).toContain("git repos page");
   });
 

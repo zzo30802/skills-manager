@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { AppUpdateInfo, LibraryRepoStatus, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
+import type { AppUpdateInfo, LibraryRepoStatus, ManagedSkill, Project, Preset, RepoSourceUpdates, ToolInfo } from "../lib/tauri";
 import * as api from "../lib/tauri";
 import { shownSkills } from "../lib/repoSkill";
 import { useRepoStatus } from "../hooks/useRepoStatus";
@@ -20,6 +20,8 @@ interface AppState {
   projects: Project[];
   /** The git status of each clone in the library. */
   repoStatuses: LibraryRepoStatus[];
+  /** What the authors of the skills moved into each clone did since. */
+  sourceUpdates: RepoSourceUpdates[];
   loading: boolean;
   appError: string | null;
   helpOpen: boolean;
@@ -33,7 +35,7 @@ interface AppState {
   refreshTools: () => Promise<void>;
   refreshManagedSkills: () => Promise<void>;
   refreshProjects: () => Promise<void>;
-  /** Re-read `repoStatuses`, without fetching. */
+  /** Re-read `repoStatuses` and `sourceUpdates`, without fetching. */
   refreshRepoStatus: () => Promise<void>;
   setViewedPresetId: (id: string) => void;
   applyPresetToDefault: (id: string) => Promise<void>;
@@ -149,7 +151,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshProjects();
   }, [setTranslatedError, refreshProjects]);
 
-  const { repoStatuses, refreshRepoStatus } = useRepoStatus(refreshManagedSkills);
+  const { repoStatuses, sourceUpdates, refreshRepoStatus } = useRepoStatus(refreshManagedSkills);
 
   const refreshAppData = useCallback(async () => {
     setLoading(true);
@@ -466,6 +468,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         managedSkills,
         projects,
         repoStatuses,
+        sourceUpdates,
         loading,
         appError,
         helpOpen,

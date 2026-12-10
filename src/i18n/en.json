@@ -521,7 +521,9 @@
       "repoMissing": "Repo missing",
       "repoMissingHint": "Relink or forget {{repo}} in Git Repos",
       "uncommitted": "Uncommitted",
-      "uncommittedHint": "Open Git Repos"
+      "uncommittedHint": "Open Git Repos",
+      "authorUpdate": "Author updated",
+      "authorUpdateHint": "Open Git Repos"
     },
     "repoChanges": {
       "mineHint": "Not committed yet. git checkout or git pull in a terminal can overwrite or discard these changes.",
@@ -616,7 +618,26 @@
     },
     "usedBy": "In use: {{names}}",
     "skipped": "Skipped: outside standard folders ({{count}})",
-    "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are added."
+    "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are added.",
+    "sources": {
+      "author": "Author: {{source}}",
+      "lastChecked": "Checked {{time}}",
+      "fetchFailed": "Cannot download the author's repo: {{error}}",
+      "notFetched": "The author's repo is not downloaded yet",
+      "none": "No new updates",
+      "changed": "{{count}} file(s) updated",
+      "renamed": "Renamed to {{to}} by the author",
+      "removed": "Deleted by the author",
+      "missingSource": "The version it came from is gone from the author's repo",
+      "error": "Cannot read: {{error}}",
+      "newCalled": "New: {{name}}, called by {{by}}",
+      "otherNew": "Other new skills ({{count}})",
+      "seen": "Seen",
+      "untrack": "Stop following",
+      "retrack": "Follow again",
+      "untracked": "Not followed ({{count}})",
+      "readError": "Cannot read .skill-sources.json: {{error}}"
+    }
   },
   "install": {
     "title": "Install Skills",

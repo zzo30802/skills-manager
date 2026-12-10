@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitRepos } from "./GitRepos";
-import type { HiddenRepoSkill, LibraryRepo, LibraryRepoStatus, ManagedSkill } from "../lib/tauri";
+import type { HiddenRepoSkill, LibraryRepo, LibraryRepoStatus, ManagedSkill, RepoSourceUpdates } from "../lib/tauri";
 
 const api = vi.hoisted(() => ({
   listLibraryRepos: vi.fn(),
@@ -20,6 +20,7 @@ const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
   refreshManagedSkills: vi.fn().mockResolvedValue(undefined),
   repoStatuses: [] as LibraryRepoStatus[],
+  sourceUpdates: [] as RepoSourceUpdates[],
   refreshRepoStatus: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -80,6 +81,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.managedSkills = [];
   app.repoStatuses = [];
+  app.sourceUpdates = [];
   api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
   api.listHiddenRepoSkills.mockResolvedValue([]);
   api.listIgnoredRepoSkills.mockResolvedValue([]);
@@ -95,6 +97,41 @@ afterEach(async () => {
 });
 
 describe("GitRepos", () => {
+  it("shows the authors' updates under the repo the skills were moved into", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("demo"), repo("mine"), repo("gone", { missing: true })]);
+    app.managedSkills = [{ id: "s1", name: "swift-review", central_path: `${LIB}/mine/ios/swift-review` } as ManagedSkill];
+    const author = {
+      url: "https://github.com/someone/ios-skills.git",
+      branch: "main",
+      latest: "abc",
+      fetched_at: 1,
+      fetch_error: null,
+      skills: [
+        {
+          path: "ios/swift-review",
+          key: "mine/ios/swift-review",
+          skill_id: "s1",
+          author_path: "skills/swift-review",
+          change: { kind: "changed" as const, files: 2 },
+          fingerprint: "changed:t",
+          seen: false,
+          tracked: true,
+        },
+      ],
+      new_skills: [],
+    };
+    app.sourceUpdates = [
+      { repo: "mine", error: null, authors: [author] },
+      { repo: "gone", error: null, authors: [author] },
+    ];
+    await render();
+    const mine = container.querySelector("[data-testid='repo:mine']")?.textContent ?? "";
+    expect(mine).toContain("swift-review");
+    expect(mine).toContain('gitRepos.sources.changed{"count":2}');
+    expect(container.querySelector("[data-testid='repo:demo']")?.textContent).not.toContain("gitRepos.sources");
+    expect(container.querySelector("[data-testid='repo:gone']")?.textContent).not.toContain("gitRepos.sources");
+  });
+
   it("lists the skill folders a clone leaves out, folded until asked", async () => {
     api.listLibraryRepos.mockResolvedValue([
       repo("skillevol", { skipped: ["specs/criteria/skillevol-loop"] }),

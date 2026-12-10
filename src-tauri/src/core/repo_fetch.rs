@@ -18,7 +18,7 @@ use super::skill_store::SkillStore;
 
 /// An unforced fetch leaves a clone alone for this long after the last try.
 const FETCH_INTERVAL_MS: i64 = 10 * 60 * 1000;
-const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const STATE_SETTING: &str = "repo_fetch_state";
 
 /// The last fetch of a clone.
@@ -122,21 +122,34 @@ fn fetch_repo(root: &Path, proxy: Option<&str>, timeout: Duration) -> Result<boo
     let Some(remote) = remote_to_fetch(root)? else {
         return Ok(false);
     };
+    let mut cmd = git_for_fetch(root, proxy);
+    cmd.args([
+        "fetch",
+        "--quiet",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--",
+    ])
+    .arg(&remote);
+    run_fetch(cmd, timeout)?;
+    Ok(true)
+}
+
+/// A git command in the repository at `root` for a fetch: through `proxy`,
+/// and with no housekeeping that would write more than the fetch itself.
+pub(super) fn git_for_fetch(root: &Path, proxy: Option<&str>) -> Command {
     let mut cmd = repo_status::git_in(root);
     if let Some(proxy) = proxy {
         cmd.arg("-c").arg(format!("http.proxy={proxy}"));
     }
-    cmd.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
-        .args([
-            "fetch",
-            "--quiet",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "--",
-        ])
-        .arg(&remote)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
+    cmd
+}
+
+/// Run the fetch `cmd` without asking for input, stopped after `timeout`.
+/// The error is git's message, with any credentials in URLs taken out.
+pub(super) fn run_fetch(mut cmd: Command, timeout: Duration) -> Result<()> {
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     never_prompt(&mut cmd);
     let mut child = cmd.spawn().context("Failed to run git")?;
     let stderr = drain(child.stderr.take());
@@ -159,7 +172,7 @@ fn fetch_repo(root: &Path, proxy: Option<&str>, timeout: Duration) -> Result<boo
         }
     };
     if status.success() {
-        return Ok(true);
+        return Ok(());
     }
     // A helper git left behind can hold the pipe open.
     let stderr = stderr
@@ -172,7 +185,7 @@ fn fetch_repo(root: &Path, proxy: Option<&str>, timeout: Duration) -> Result<boo
     anyhow::bail!("{message}")
 }
 
-fn is_due(record: Option<&FetchRecord>, now: i64) -> bool {
+pub(super) fn is_due(record: Option<&FetchRecord>, now: i64) -> bool {
     match record {
         None => true,
         // A clock set back must not stop fetching.

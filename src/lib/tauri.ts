@@ -1120,6 +1120,68 @@ export const checkMoveFolder = (skillIds: string[], repo: string, folder: string
 export const moveSkillsToRepo = (skillIds: string[], repo: string, folder: string) =>
   invoke<MoveToRepoResult>("move_skills_to_repo", { skillIds, repo, folder });
 
+/** What the author did to a moved skill since it was taken. */
+export type SourceChange =
+  | { kind: "unchanged" }
+  | { kind: "changed"; files: number }
+  /** `to` is in the author's repository. */
+  | { kind: "renamed"; to: string }
+  | { kind: "removed" }
+  | { kind: "not_fetched" }
+  | { kind: "missing_source" }
+  | { kind: "error"; message: string };
+
+export interface TrackedSkill {
+  /** The copy's folder in my repo. */
+  path: string;
+  /** `{repo}/{path}`. */
+  key: string;
+  skill_id: string | null;
+  author_path: string;
+  change: SourceChange;
+  /** What "seen" records; null when there is nothing to see. */
+  fingerprint: string | null;
+  seen: boolean;
+  tracked: boolean;
+}
+
+/** A skill the author added next to the ones taken. */
+export interface NewSkill {
+  path: string;
+  name: string;
+  /** Copies (paths in my repo) whose author's latest version calls it. */
+  called_by: string[];
+  key: string;
+  seen: boolean;
+}
+
+export interface AuthorUpdates {
+  url: string;
+  branch: string | null;
+  latest: string | null;
+  fetched_at: number | null;
+  fetch_error: string | null;
+  skills: TrackedSkill[];
+  new_skills: NewSkill[];
+}
+
+export interface RepoSourceUpdates {
+  repo: string;
+  /** The sources file cannot be read. */
+  error: string | null;
+  authors: AuthorUpdates[];
+}
+
+export const listSourceUpdates = () => invoke<RepoSourceUpdates[]>("list_source_updates");
+
+export const markSourceUpdatesSeen = (
+  changes: { key: string; fingerprint: string }[],
+  newSkills: string[]
+) => invoke<void>("mark_source_updates_seen", { changes, newSkills });
+
+export const setSourceTracked = (key: string, tracked: boolean) =>
+  invoke<void>("set_source_tracked", { key, tracked });
+
 /** Moves the project's own folder to the Trash and links the repo skill. */
 export const replaceProjectCopyWithLink = (projectId: string, skillRelativePath: string, agent: string) =>
   invoke<string>("replace_project_copy_with_link", { projectId, skillRelativePath, agent });

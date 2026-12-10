@@ -1151,9 +1151,11 @@ pub async fn list_library_repo_status(
         .await?
 }
 
-/// Fetch the clones in the library; `true` when any was tried. Without
-/// `force`, one tried in the last ten minutes is not fetched again. A failed
-/// fetch is part of the status, not an error here.
+/// Fetch the clones in the library, then the authors' repositories of the
+/// skills moved out of them (after, so a new cache is seeded from a clone
+/// just fetched); `true` when any was tried. Without `force`, one tried in
+/// the last ten minutes is not fetched again. A failed fetch is part of the
+/// status, not an error here.
 #[tauri::command]
 pub async fn fetch_library_repos(
     force: bool,
@@ -1161,7 +1163,9 @@ pub async fn fetch_library_repos(
 ) -> Result<bool, AppError> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::core::repo_fetch::fetch_all(&store, force).map_err(AppError::io)
+        let clones = crate::core::repo_fetch::fetch_all(&store, force);
+        let sources = crate::core::source_tracking::fetch_sources(&store, force);
+        Ok(clones.map_err(AppError::io)? | sources.map_err(AppError::io)?)
     })
     .await?
 }
