@@ -328,8 +328,12 @@ pub struct RepoSkillAuthorDiffDto {
 
 #[derive(Debug, Serialize)]
 pub struct RepoSkillChangesDto {
-    /// The changes not committed (`git diff HEAD` and untracked files).
+    /// The changes not committed (`git diff HEAD` and untracked files); in a
+    /// clone being tried out, since the author's original (the last commit
+    /// shared with the upstream), the user's commits included.
     pub mine: RepoSkillDiffListDto,
+    /// The clone is marked as being tried out.
+    pub trial: bool,
     /// What the upstream changed since the commit it shares with the branch;
     /// `None` when the branch tracks nothing.
     pub author: Option<RepoSkillAuthorDiffDto>,
@@ -997,7 +1001,17 @@ pub async fn get_repo_skill_changes(
             max_files: MAX_DIFF_ENTRIES,
             max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
         };
-        let changes = repo_skill_diff::skill_changes(&root, &skill_dir, limits);
+        let rel = root
+            .strip_prefix(&library)
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let trial = repo_library::is_trial(&rel);
+        let mine = if trial {
+            repo_skill_diff::Mine::SinceUpstream
+        } else {
+            repo_skill_diff::Mine::SinceHead
+        };
+        let changes = repo_skill_diff::skill_changes(&root, &skill_dir, mine, limits);
         let source = crate::core::source_tracking::skill_source_diff(
             &store, &root, &skill_dir, limits,
         )
@@ -1009,15 +1023,12 @@ pub async fn get_repo_skill_changes(
             author: diff.author.map(repo_diff_list),
             compare: diff.compare.map(repo_diff_list),
         });
-        let rel = root
-            .strip_prefix(&library)
-            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
         let fetched_at = crate::core::repo_fetch::read_state(&store)
             .remove(&rel)
             .and_then(|fetch| fetch.succeeded_at);
         Ok(RepoSkillChangesDto {
             mine: repo_diff_list(changes.mine),
+            trial,
             author: changes.remote.map(|remote| RepoSkillAuthorDiffDto {
                 upstream: remote.upstream,
                 fetched_at,
@@ -1208,6 +1219,12 @@ pub async fn forget_library_repo(
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || repo_library::forget_repo(&store, &rel_path))
         .await?
+}
+
+/// Mark a clone as someone else's repository being tried out, or no longer.
+#[tauri::command]
+pub async fn set_library_repo_trial(rel_path: String, trial: bool) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || repo_library::set_trial(&rel_path, trial)).await?
 }
 
 /// Git project skills hidden because the checked-out branch of their clone

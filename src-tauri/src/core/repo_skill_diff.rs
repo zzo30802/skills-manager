@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::repo_status::git;
 
@@ -54,12 +54,24 @@ pub struct RemoteChanges {
 #[derive(Debug)]
 pub struct SkillChanges {
     /// Changes not committed, untracked files included and ignored ones not,
-    /// as `git diff HEAD` and `git status` count them.
+    /// as `git diff HEAD` and `git status` count them. With
+    /// [`Mine::SinceUpstream`], the commits not on the upstream count too.
     pub mine: Result<Changes, String>,
     /// What the upstream changed since the commit it shares with this branch
     /// (`git diff HEAD...@{upstream}`), as of the last fetch. `None` when the
     /// branch tracks nothing.
     pub remote: Option<RemoteChanges>,
+}
+
+/// What "my changes" are measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mine {
+    /// The last commit: the changes not committed.
+    SinceHead,
+    /// The last commit the branch shares with its upstream (the author's
+    /// original, for a clone being tried out), so the user's own commits
+    /// count too. The last commit when the branch tracks nothing.
+    SinceUpstream,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -191,9 +203,9 @@ fn bounded(mut files: Vec<FileChange>, limits: Limits) -> Changes {
     Changes { files, truncated }
 }
 
-fn read_mine(root: &Path, sub: &str, limits: Limits) -> Result<Changes> {
+fn read_mine(root: &Path, base: &str, sub: &str, limits: Limits) -> Result<Changes> {
     let mut files = Vec::new();
-    for change in run_diff(root, "HEAD", sub)? {
+    for change in run_diff(root, base, sub)? {
         let Some(path) = in_skill(&change.path, sub) else {
             continue;
         };
@@ -281,14 +293,29 @@ fn upstream_of(root: &Path) -> Option<String> {
     (!upstream.is_empty()).then_some(upstream)
 }
 
+/// The commit `mine` is measured from.
+fn mine_base(root: &Path, upstream: Option<&str>, mine: Mine) -> Result<String> {
+    match (mine, upstream) {
+        (Mine::SinceUpstream, Some(upstream)) => {
+            let out = git(root, &["merge-base", "HEAD", upstream])
+                .with_context(|| format!("no commit in common with {upstream}"))?;
+            Ok(String::from_utf8_lossy(&out).trim().to_string())
+        }
+        _ => Ok("HEAD".to_string()),
+    }
+}
+
 /// The changes to the skill at `skill_dir` in the clone at `root`.
-pub fn skill_changes(root: &Path, skill_dir: &Path, limits: Limits) -> SkillChanges {
+pub fn skill_changes(root: &Path, skill_dir: &Path, mine: Mine, limits: Limits) -> SkillChanges {
     let sub = skill_dir
         .strip_prefix(root)
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
-    let mine = read_mine(root, &sub, limits).map_err(|err| format!("{err:#}"));
-    let remote = upstream_of(root).map(|upstream| RemoteChanges {
+    let upstream = upstream_of(root);
+    let mine = mine_base(root, upstream.as_deref(), mine)
+        .and_then(|base| read_mine(root, &base, &sub, limits))
+        .map_err(|err| format!("{err:#}"));
+    let remote = upstream.map(|upstream| RemoteChanges {
         changes: read_remote(root, &upstream, &sub, limits).map_err(|err| format!("{err:#}")),
         upstream,
     });
@@ -546,7 +573,9 @@ mod tests {
         write(&clone, "skills/loop/debug.log", "noise\n");
         write(&clone, "skills/other/SKILL.md", "other mine\n");
 
-        let changes = skill_changes(&clone, &skill, LIMITS).mine.unwrap();
+        let changes = skill_changes(&clone, &skill, Mine::SinceHead, LIMITS)
+            .mine
+            .unwrap();
         assert_eq!(
             summary(&changes),
             vec![
@@ -582,7 +611,9 @@ mod tests {
         write(&clone, "skills/loop/new.sh", "echo\n");
         fs::set_permissions(skill.join("new.sh"), fs::Permissions::from_mode(0o755)).unwrap();
 
-        let changes = skill_changes(&clone, &skill, LIMITS).mine.unwrap();
+        let changes = skill_changes(&clone, &skill, Mine::SinceHead, LIMITS)
+            .mine
+            .unwrap();
         let run_sh = file(&changes, "run.sh");
         assert!(!run_sh.exec_before && run_sh.exec_after);
         assert!(file(&changes, "new.sh").exec_after);
@@ -592,7 +623,7 @@ mod tests {
     fn an_untouched_skill_has_no_changes_of_mine() {
         let (_tmp, clone) = cloned();
         write(&clone, "skills/other/SKILL.md", "other mine\n");
-        let changes = skill_changes(&clone, &clone.join("skills/loop"), LIMITS)
+        let changes = skill_changes(&clone, &clone.join("skills/loop"), Mine::SinceHead, LIMITS)
             .mine
             .unwrap();
         assert!(changes.files.is_empty());
@@ -612,7 +643,9 @@ mod tests {
         commit_all(&clone);
         write(&clone, "skills/loop/old.md", "old mine\n");
 
-        let remote = skill_changes(&clone, &skill, LIMITS).remote.unwrap();
+        let remote = skill_changes(&clone, &skill, Mine::SinceHead, LIMITS)
+            .remote
+            .unwrap();
         assert_eq!(remote.upstream, "origin/main");
         let changes = remote.changes.unwrap();
         assert_eq!(
@@ -641,7 +674,7 @@ mod tests {
         commit_all(&other);
         run(&other, &["push", "-q", "origin", "main"]);
 
-        let remote = skill_changes(&clone, &clone.join("skills/loop"), LIMITS)
+        let remote = skill_changes(&clone, &clone.join("skills/loop"), Mine::SinceHead, LIMITS)
             .remote
             .unwrap();
         assert!(remote.changes.unwrap().files.is_empty());
@@ -656,9 +689,111 @@ mod tests {
         commit_all(&clone);
         write(&clone, "skill/SKILL.md", "v2\n");
 
-        let changes = skill_changes(&clone, &clone.join("skill"), LIMITS);
+        let changes = skill_changes(&clone, &clone.join("skill"), Mine::SinceHead, LIMITS);
         assert!(changes.remote.is_none());
         assert_eq!(changes.mine.unwrap().files.len(), 1);
+    }
+
+    #[test]
+    fn in_a_trial_clone_my_commits_count_from_the_authors_original() {
+        let (tmp, clone) = cloned();
+        let skill = clone.join("skills/loop");
+        author_pushes(&tmp, &clone, |author| {
+            write(author, "skills/loop/SKILL.md", "loop v2\n");
+        });
+        write(&clone, "skills/loop/rules/a.md", "rule a mine\n");
+        fs::remove_file(skill.join("run.sh")).unwrap();
+        commit_all(&clone);
+        write(&clone, "skills/loop/old.md", "old mine\n");
+        write(&clone, "skills/loop/new.md", "new\n");
+
+        let since_head = skill_changes(&clone, &skill, Mine::SinceHead, LIMITS)
+            .mine
+            .unwrap();
+        assert_eq!(
+            summary(&since_head),
+            vec![
+                ("new.md".to_string(), ChangeKind::Added),
+                ("old.md".to_string(), ChangeKind::Modified),
+            ]
+        );
+
+        let changes = skill_changes(&clone, &skill, Mine::SinceUpstream, LIMITS);
+        let mine = changes.mine.unwrap();
+        // The author's newer SKILL.md is not mine.
+        assert_eq!(
+            summary(&mine),
+            vec![
+                ("new.md".to_string(), ChangeKind::Added),
+                ("old.md".to_string(), ChangeKind::Modified),
+                ("rules/a.md".to_string(), ChangeKind::Modified),
+                ("run.sh".to_string(), ChangeKind::Removed),
+            ]
+        );
+        let rule = file(&mine, "rules/a.md");
+        assert_eq!(rule.before, bytes("rule a\n"));
+        assert_eq!(rule.after, bytes("rule a mine\n"));
+        assert_eq!(file(&mine, "old.md").before, bytes("old\n"));
+        // The author's side is the same either way.
+        let remote = changes.remote.unwrap().changes.unwrap();
+        assert_eq!(
+            summary(&remote),
+            vec![("SKILL.md".to_string(), ChangeKind::Modified)]
+        );
+    }
+
+    #[test]
+    fn a_trial_clone_tracking_nothing_counts_from_the_last_commit() {
+        let tmp = tempdir().unwrap();
+        let clone = tmp.path().join("mine");
+        run(tmp.path(), &["init", "-q", "-b", "main", "mine"]);
+        write(&clone, "skill/SKILL.md", "v1\n");
+        commit_all(&clone);
+        write(&clone, "skill/SKILL.md", "v2\n");
+        commit_all(&clone);
+        write(&clone, "skill/x.md", "x\n");
+
+        let mine = skill_changes(&clone, &clone.join("skill"), Mine::SinceUpstream, LIMITS)
+            .mine
+            .unwrap();
+        assert_eq!(
+            summary(&mine),
+            vec![("x.md".to_string(), ChangeKind::Added)]
+        );
+    }
+
+    #[test]
+    fn a_trial_clone_sharing_no_commit_with_its_upstream_says_so() {
+        let (tmp, clone) = cloned();
+        // The author rewrote the whole history.
+        let other = tmp.path().join("rewritten");
+        run(tmp.path(), &["init", "-q", "-b", "main", "rewritten"]);
+        write(&other, "skills/loop/SKILL.md", "loop new\n");
+        commit_all(&other);
+        run(
+            &other,
+            &[
+                "push",
+                "-q",
+                "-f",
+                tmp.path().join("remote.git").to_str().unwrap(),
+                "main",
+            ],
+        );
+        run(&clone, &["fetch", "-q"]);
+
+        let err = skill_changes(
+            &clone,
+            &clone.join("skills/loop"),
+            Mine::SinceUpstream,
+            LIMITS,
+        )
+        .mine
+        .unwrap_err();
+        assert!(
+            err.contains("no commit in common with origin/main"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -671,7 +806,9 @@ mod tests {
         write(&clone, "SKILL.md", "v2\n");
         write(&clone, "notes/x.md", "x\n");
 
-        let changes = skill_changes(&clone, &clone, LIMITS).mine.unwrap();
+        let changes = skill_changes(&clone, &clone, Mine::SinceHead, LIMITS)
+            .mine
+            .unwrap();
         assert_eq!(
             summary(&changes),
             vec![
@@ -685,7 +822,7 @@ mod tests {
     fn a_skill_whose_name_starts_another_does_not_take_its_changes() {
         let (_tmp, clone) = cloned();
         write(&clone, "skills/loop-extra/SKILL.md", "extra\n");
-        let changes = skill_changes(&clone, &clone.join("skills/loop"), LIMITS)
+        let changes = skill_changes(&clone, &clone.join("skills/loop"), Mine::SinceHead, LIMITS)
             .mine
             .unwrap();
         assert!(changes.files.is_empty());
@@ -702,7 +839,7 @@ mod tests {
             max_file_bytes: 1024,
         };
 
-        let changes = skill_changes(&clone, &clone.join("skills/loop"), limits)
+        let changes = skill_changes(&clone, &clone.join("skills/loop"), Mine::SinceHead, limits)
             .mine
             .unwrap();
         assert!(changes.truncated);
@@ -724,7 +861,7 @@ mod tests {
         commit_all(&clone);
         write(&clone, "skills/loop/SKILL.md", "small again\n");
 
-        let changes = skill_changes(&clone, &clone.join("skills/loop"), LIMITS)
+        let changes = skill_changes(&clone, &clone.join("skills/loop"), Mine::SinceHead, LIMITS)
             .mine
             .unwrap();
         let skill_md = file(&changes, "SKILL.md");
@@ -738,6 +875,10 @@ mod tests {
         let clone = tmp.path().join("empty");
         run(tmp.path(), &["init", "-q", "-b", "main", "empty"]);
         write(&clone, "skill/SKILL.md", "v1\n");
-        assert!(skill_changes(&clone, &clone.join("skill"), LIMITS).mine.is_err());
+        assert!(
+            skill_changes(&clone, &clone.join("skill"), Mine::SinceHead, LIMITS)
+                .mine
+                .is_err()
+        );
     }
 }

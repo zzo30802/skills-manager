@@ -460,7 +460,7 @@ function SkillDetailPanelContent({
     body = (
       <RepoChangesBody
         list={mineChanges}
-        hints={[t("mySkills.repoChanges.mineHint")]}
+        hints={[t(repoChanges?.trial ? "mySkills.repoChanges.trialMineHint" : "mySkills.repoChanges.mineHint")]}
         originalSide={t(source ? "mySkills.repoChanges.sideLastCommit" : "mySkills.repoChanges.sideOriginal")}
         updatedSide={t("mySkills.repoChanges.sideMine")}
       />

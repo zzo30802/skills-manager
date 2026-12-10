@@ -1041,6 +1041,7 @@ pub fn run() {
             commands::skills::list_library_repo_status,
             commands::skills::fetch_library_repos,
             commands::skills::forget_library_repo,
+            commands::skills::set_library_repo_trial,
             commands::skills::relink_library_repo,
             commands::skills::list_hidden_repo_skills,
             commands::skills::list_ignored_repo_skills,

@@ -1225,6 +1225,10 @@ struct KnownRepo {
     /// See [`RepoInfo::skipped`], as of the last scan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<String>,
+    /// Marked by the user as someone else's repository being tried out: its
+    /// commits stay local (see [`set_trial`]). Kept across scans and relinks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    trial: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1266,13 +1270,19 @@ fn remember_repos(found: &[RepoInfo]) -> Result<()> {
             branch: info.branch.clone(),
             root_commit: info.root_commit.clone(),
             skipped: info.skipped.clone(),
+            trial: false,
         };
         let key = sync_metadata::path_key(&info.rel_path);
         match repos
             .iter_mut()
             .find(|r| sync_metadata::path_key(&r.rel_path) == key)
         {
-            Some(known) => *known = entry,
+            Some(known) => {
+                *known = KnownRepo {
+                    trial: known.trial,
+                    ..entry
+                }
+            }
             None => repos.push(entry),
         }
     }
@@ -1304,6 +1314,8 @@ pub struct LibraryRepo {
     /// Skill folders left out of the library, relative to the clone: see
     /// [`RepoInfo::skipped`]. Folders with a record are not listed.
     pub skipped: Vec<String>,
+    /// See [`set_trial`].
+    pub trial: bool,
 }
 
 /// Whether two clones are the same repository: by first commit when both
@@ -1348,9 +1360,50 @@ pub fn list_repos() -> Vec<LibraryRepo> {
                 missing,
                 relink_candidates,
                 skipped: r.skipped.clone(),
+                trial: r.trial,
             }
         })
         .collect()
+}
+
+/// Whether the clone at `rel_path` is marked as being tried out.
+pub fn is_trial(rel_path: &str) -> bool {
+    let key = sync_metadata::path_key(rel_path);
+    read_known_repos()
+        .repos
+        .iter()
+        .any(|r| r.trial && sync_metadata::path_key(&r.rel_path) == key)
+}
+
+fn write_trial(rel_path: &str, trial: bool) -> Result<bool> {
+    let mut file = read_known_repos();
+    let key = sync_metadata::path_key(rel_path);
+    let Some(known) = file
+        .repos
+        .iter_mut()
+        .find(|r| sync_metadata::path_key(&r.rel_path) == key)
+    else {
+        return Ok(false);
+    };
+    if known.trial != trial {
+        known.trial = trial;
+        file.schema_version = KNOWN_REPOS_SCHEMA_VERSION;
+        write_known_repos(&file)?;
+    }
+    Ok(true)
+}
+
+/// Mark the clone at `rel_path` as someone else's repository being tried
+/// out, or no longer. Only the app's list changes; nothing in the clone.
+pub fn set_trial(rel_path: &str, trial: bool) -> Result<(), AppError> {
+    let _lock = RepoLock::acquire_foreground("mark library repository").map_err(AppError::io)?;
+    if write_trial(rel_path, trial).map_err(AppError::io)? {
+        Ok(())
+    } else {
+        Err(AppError::not_found(format!(
+            "'{rel_path}' is not a known repository"
+        )))
+    }
 }
 
 /// A known clone that is no longer on disk, by its relative path.
@@ -1510,6 +1563,7 @@ pub fn relink_repo(
         branch: info.branch.clone(),
         root_commit: info.root_commit.clone(),
         skipped: Vec::new(),
+        trial: false,
     };
     match same_repository(&old, &new) {
         Some(true) => {}
@@ -1574,6 +1628,9 @@ pub fn relink_repo(
     }
     drop_known_repo(&old.rel_path).map_err(AppError::io)?;
     remember_repos(std::slice::from_ref(&info)).map_err(AppError::io)?;
+    if old.trial {
+        write_trial(&info.rel_path, true).map_err(AppError::io)?;
+    }
     sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
     store.log_audit(
         AuditDraft::new("relink")
@@ -2390,6 +2447,7 @@ mod tests {
                 missing: false,
                 relink_candidates: Vec::new(),
                 skipped: Vec::new(),
+                trial: false,
             }]
         );
         assert!(
@@ -2947,6 +3005,49 @@ mod tests {
             (record.id.as_str(), record.status.as_str()),
             (id.as_str(), STATUS_OK)
         );
+    }
+
+    #[test]
+    fn a_trial_mark_lasts_across_scans_and_relinks_until_forgotten() {
+        let lib = Library::new();
+        let (ios, _skill, _id) = recorded_repo_skill(&lib);
+        let trial_of = |rel: &str| {
+            list_repos()
+                .into_iter()
+                .find(|r| r.rel_path == rel)
+                .unwrap()
+                .trial
+        };
+        assert!(!trial_of("skills-ios"));
+        let err = set_trial("nowhere", true).unwrap_err();
+        assert!(err.message.contains("not a known repository"), "{err}");
+
+        set_trial("skills-ios", true).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert!(trial_of("skills-ios"));
+        assert!(is_trial("skills-ios"));
+        let other = clone_at("other", None);
+        commit(&other, "x.txt");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert!(!trial_of("other"));
+        assert!(!is_trial("other"));
+
+        let renamed = central_repo::skills_dir().join("ios-renamed");
+        fs::rename(&ios, &renamed).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        relink_repo(&lib.store, "skills-ios", "ios-renamed").unwrap();
+        assert!(trial_of("ios-renamed"));
+
+        set_trial("ios-renamed", false).unwrap();
+        assert!(!is_trial("ios-renamed"));
+        set_trial("ios-renamed", true).unwrap();
+        let away = lib.base.join("away");
+        fs::rename(&renamed, &away).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        forget_repo(&lib.store, "ios-renamed").unwrap();
+        fs::rename(&away, &renamed).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert!(!trial_of("ios-renamed"), "a forgotten clone starts over");
     }
 
     #[test]

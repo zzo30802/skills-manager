@@ -56,6 +56,9 @@ pub struct RepoStatus {
     /// deployed, by name, and whether one is deployed to an agent globally.
     pub used_by: Vec<String>,
     pub used_globally: bool,
+    /// Marked as someone else's repository being tried out: its commits stay
+    /// local, so `unpushed` is nothing to do.
+    pub trial: bool,
     /// Paths with changes not committed, relative to the clone; an untracked
     /// folder ends in `/`.
     #[serde(skip)]
@@ -324,6 +327,7 @@ pub fn list_status(store: &SkillStore) -> Vec<RepoStatus> {
             }
             let root = library.join(&repo.rel_path);
             let mut status = read_status(&root, &repo.rel_path);
+            status.trial = repo.trial;
             if let Some(fetch) = fetches.remove(&repo.rel_path).filter(|_| status.has_remote) {
                 status.fetched_at = fetch.succeeded_at;
                 status.fetch_error = fetch.error;
@@ -733,6 +737,16 @@ mod tests {
             .collect();
         expected.sort();
         assert_eq!(changed, expected);
+    }
+
+    #[test]
+    fn a_clone_marked_as_tried_out_says_so() {
+        let lib = Library::new();
+        lib.clone("ios", &["review"]);
+        lib.clone("android", &["compose"]);
+        repo_library::set_trial("ios", true).unwrap();
+        assert!(lib.status("ios").trial);
+        assert!(!lib.status("android").trial);
     }
 
     #[test]

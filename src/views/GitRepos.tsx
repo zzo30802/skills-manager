@@ -234,6 +234,25 @@ export function GitRepos() {
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {repo.branch ?? t("gitRepos.detached")}
                       </span>
+                      <button
+                        type="button"
+                        aria-pressed={repo.trial}
+                        title={t("gitRepos.trialHint")}
+                        className={cn(
+                          smallButton,
+                          repo.trial && "border-sky-500/40 bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                        )}
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void run(`trial:${repo.rel_path}`, async () => {
+                            await api.setLibraryRepoTrial(repo.rel_path, !repo.trial);
+                            return undefined;
+                          })
+                        }
+                      >
+                        {busy === `trial:${repo.rel_path}` && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {t(repo.trial ? "gitRepos.trial" : "gitRepos.markTrial")}
+                      </button>
                     </>
                   )}
                 </div>

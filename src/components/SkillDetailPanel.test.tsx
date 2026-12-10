@@ -343,14 +343,21 @@ describe("SkillDetailPanel for a Git project skill", () => {
     error: null,
     ...extra,
   });
+  const changes = (over: Partial<api.RepoSkillChanges>): api.RepoSkillChanges => ({
+    mine: list([]),
+    trial: false,
+    author: null,
+    source: null,
+    ...over,
+  });
   const tabLabels = () =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button[role=tab]")].map((b) => b.textContent);
 
   it("shows the changes not committed, named as the author's original and mine", async () => {
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list(["SKILL.md", "rules/a.md"]),
       author: { ...list([]), upstream: "origin/main", fetched_at: null },
-    });
+    }));
     await render(true, repoSkill);
     expect(api.getRepoSkillChanges).toHaveBeenCalledWith("demo");
     expect(tabLabels()).toContain('mySkills.docTabs.mineCount{"count":"2"}');
@@ -366,12 +373,27 @@ describe("SkillDetailPanel for a Git project skill", () => {
     );
   });
 
+  it("in a trial clone, says my changes count from the author's original, commits included", async () => {
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
+      mine: list(["rules/a.md"]),
+      trial: true,
+      author: { ...list([]), upstream: "origin/main", fetched_at: null },
+    }));
+    await render(true, repoSkill);
+    await act(async () => tab('mySkills.docTabs.mineCount{"count":"1"}').click());
+    const diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
+    expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideOriginal|mySkills.repoChanges.sideMine");
+    expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toBe(
+      "mySkills.repoChanges.trialMineHint"
+    );
+  });
+
   it("shows what the author changed, when it was fetched, and warns off a pull over my changes", async () => {
     const fetched = new Date(2026, 11, 8, 9, 30).getTime();
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list(["SKILL.md"]),
       author: { ...list(["rules/b.md"]), upstream: "origin/main", fetched_at: fetched },
-    });
+    }));
     await render(true, repoSkill);
     await act(async () => tab('mySkills.docTabs.authorCount{"count":"1"}').click());
     const diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
@@ -387,10 +409,10 @@ describe("SkillDetailPanel for a Git project skill", () => {
   });
 
   it("says a clone was never fetched and leaves out the pull warning without changes of mine", async () => {
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list([]),
       author: { ...list(["SKILL.md"]), upstream: "origin/main", fetched_at: null },
-    });
+    }));
     await render(true, repoSkill);
     expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.mine"))).toBe(false);
     await act(async () => tab('mySkills.docTabs.authorCount{"count":"1"}').click());
@@ -403,10 +425,10 @@ describe("SkillDetailPanel for a Git project skill", () => {
   });
 
   it("counts a cut-off list as more and shows why changes could not be read", async () => {
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list(["a.md", "b.md"], { truncated: true }),
       author: { ...list([], { error: "bad revision HEAD...origin/main" }), upstream: "origin/main", fetched_at: null },
-    });
+    }));
     await render(true, repoSkill);
     expect(tabLabels()).toContain('mySkills.docTabs.mineCount{"count":"2+"}');
     await act(async () => tab("mySkills.docTabs.author").click());
@@ -426,12 +448,12 @@ describe("SkillDetailPanel for a Git project skill", () => {
 
   it("shows a moved skill's author's changes since it was moved in, and how mine differs from the latest", async () => {
     const source = moved();
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list(["SKILL.md"]),
       // My own repo's remote: not the author of a moved skill.
       author: { ...list(["other.md", "x.md", "y.md"]), upstream: "origin/main", fetched_at: null },
       source,
-    });
+    }));
     await render(true, repoSkill);
     expect(tabLabels()).toEqual(
       expect.arrayContaining([
@@ -465,7 +487,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
   });
 
   it("says when the version a moved skill came from is gone, and when it is no longer followed", async () => {
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list([]),
       author: null,
       source: moved({
@@ -473,7 +495,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
         tracked: false,
         author: list([], { error: "The commit the copy was taken from is not in the author's repository" }),
       }),
-    });
+    }));
     await render(true, repoSkill);
     await act(async () => tab("mySkills.docTabs.author").click());
     expect(document.body.textContent).toContain("gitRepos.sources.missingSource");
@@ -484,11 +506,11 @@ describe("SkillDetailPanel for a Git project skill", () => {
   });
 
   it("shows no author tabs for a moved skill before its author's repository is downloaded", async () => {
-    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce({
+    vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list([]),
       author: { ...list(["other.md"]), upstream: "origin/main", fetched_at: null },
       source: moved({ change: { kind: "not_fetched" }, fetched_at: null, author: null, compare: null }),
-    });
+    }));
     await render(true, repoSkill);
     expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.author"))).toBe(false);
     expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.compare"))).toBe(false);
@@ -496,8 +518,8 @@ describe("SkillDetailPanel for a Git project skill", () => {
 
   it("goes back to the document when my version matches the author's latest again", async () => {
     vi.mocked(api.getRepoSkillChanges)
-      .mockResolvedValueOnce({ mine: list([]), author: null, source: moved() })
-      .mockResolvedValueOnce({ mine: list([]), author: null, source: moved({ compare: list([]) }) });
+      .mockResolvedValueOnce(changes({ mine: list([]), author: null, source: moved() }))
+      .mockResolvedValueOnce(changes({ mine: list([]), author: null, source: moved({ compare: list([]) }) }));
     await render(true, repoSkill);
     await act(async () => tab('mySkills.docTabs.compareCount{"count":"1"}').click());
     expect(document.body.querySelector("[data-testid=diff]")).not.toBeNull();
@@ -508,8 +530,8 @@ describe("SkillDetailPanel for a Git project skill", () => {
 
   it("goes back to the document when the changes it shows are gone", async () => {
     vi.mocked(api.getRepoSkillChanges)
-      .mockResolvedValueOnce({ mine: list(["SKILL.md"]), author: null })
-      .mockResolvedValueOnce({ mine: list([]), author: null });
+      .mockResolvedValueOnce(changes({ mine: list(["SKILL.md"]), author: null }))
+      .mockResolvedValueOnce(changes({ mine: list([]), author: null }));
     await render(true, repoSkill);
     await act(async () => tab('mySkills.docTabs.mineCount{"count":"1"}').click());
     expect(document.body.querySelector("[data-testid=diff]")).not.toBeNull();
@@ -523,7 +545,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
 
   it("does not show the last skill's changes while reading the next one's, or after a read fails", async () => {
     vi.mocked(api.getRepoSkillChanges)
-      .mockResolvedValueOnce({ mine: list(["SKILL.md"]), author: null })
+      .mockResolvedValueOnce(changes({ mine: list(["SKILL.md"]), author: null }))
       .mockReturnValueOnce(new Promise(() => {}));
     await render(true, repoSkill);
     expect(tabLabels()).toContain('mySkills.docTabs.mineCount{"count":"1"}');
@@ -531,7 +553,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
     expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.mine"))).toBe(false);
 
     vi.mocked(api.getRepoSkillChanges)
-      .mockResolvedValueOnce({ mine: list(["SKILL.md"]), author: null })
+      .mockResolvedValueOnce(changes({ mine: list(["SKILL.md"]), author: null }))
       .mockRejectedValueOnce(new Error("git failed"));
     await render(true, { ...repoSkill, id: "again" });
     expect(tabLabels()).toContain('mySkills.docTabs.mineCount{"count":"1"}');
