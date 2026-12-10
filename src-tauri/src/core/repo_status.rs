@@ -222,7 +222,7 @@ fn default_branch(root: &Path) -> Option<String> {
 
 /// Whether a change at `changed` (relative to the clone) is inside the skill
 /// at `skill` (relative to the clone, `""` for the clone itself).
-fn change_is_in(changed: &str, skill: &str) -> bool {
+pub(super) fn change_is_in(changed: &str, skill: &str) -> bool {
     skill.is_empty()
         || changed == skill
         || changed
@@ -233,7 +233,7 @@ fn change_is_in(changed: &str, skill: &str) -> bool {
 }
 
 /// `(rel_path, id)` of the skills recorded inside the clone at `root`.
-fn skills_in(skills: &[SkillRecord], root: &Path) -> Vec<(String, String)> {
+pub(super) fn skills_in(skills: &[SkillRecord], root: &Path) -> Vec<(String, String)> {
     skills
         .iter()
         .filter_map(|skill| {

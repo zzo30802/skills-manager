@@ -651,6 +651,48 @@
       "retrack": "Follow again",
       "untracked": "Not followed ({{count}})",
       "readError": "Cannot read .skill-sources.json: {{error}}"
+    },
+    "commit": {
+      "open": "Commit…",
+      "title": "Commit {{repo}}",
+      "trialNote": "Trying out: commits stay on this Mac.",
+      "other": "Other (not in a skill)",
+      "files": "{{count}} files",
+      "diff": "Diff",
+      "hideDiff": "Hide diff",
+      "message": "Message",
+      "messagePlaceholder": "What changed (required)",
+      "submit": "Commit ({{count}} files)",
+      "committing": "Committing…",
+      "committed": "Committed {{commit}} ({{count}} files)",
+      "blockedTitle": "Possible secrets: nothing was committed",
+      "blockedHint": "Uncheck the file, change it, or confirm it is not a secret, then commit again.",
+      "notSecret": "Not a secret",
+      "commitAnyway": "Commit anyway",
+      "allowed": "Allowed",
+      "line": "line {{line}}",
+      "sideLastCommit": "Last commit",
+      "sideMine": "Mine",
+      "block": {
+        "unreadable": "git cannot read this repo: {{error}}",
+        "detached": "No branch is checked out (detached HEAD), so nothing can be committed.",
+        "operation": "A {{name}} is not finished. Finish it in a terminal first.",
+        "conflicts": "{{count}} conflicts are not resolved. Resolve them in a terminal first.",
+        "too_many": "More than {{max}} files changed. Commit in a terminal.",
+        "nothing": "Nothing to commit."
+      },
+      "kind": {
+        "private_key": "Private key",
+        "aws_access_key": "AWS key",
+        "github_token": "GitHub token",
+        "anthropic_key": "Anthropic API key",
+        "openai_key": "OpenAI API key",
+        "slack_token": "Slack token",
+        "google_api_key": "Google API key",
+        "assignment": "Looks like a password or key",
+        "binary": "Not text, not checked",
+        "too_large": "Too large, not checked"
+      }
     }
   },
   "install": {

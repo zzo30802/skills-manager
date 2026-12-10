@@ -651,6 +651,48 @@
       "retrack": "恢復追蹤",
       "untracked": "不再追蹤（{{count}}）",
       "readError": "無法讀取 .skill-sources.json：{{error}}"
+    },
+    "commit": {
+      "open": "提交…",
+      "title": "提交 {{repo}}",
+      "trialNote": "試用中：commit 只留在這台電腦。",
+      "other": "其他（不屬於 skill）",
+      "files": "{{count}} 個檔案",
+      "diff": "差異",
+      "hideDiff": "收起差異",
+      "message": "訊息",
+      "messagePlaceholder": "這次改了什麼（必填）",
+      "submit": "提交（{{count}} 個檔案）",
+      "committing": "提交中…",
+      "committed": "已提交 {{commit}}（{{count}} 個檔案）",
+      "blockedTitle": "可能有密鑰，沒有提交",
+      "blockedHint": "取消勾選、改掉內容，或確認不是密鑰後再按提交。",
+      "notSecret": "這不是密鑰",
+      "commitAnyway": "仍要提交",
+      "allowed": "已放行",
+      "line": "第 {{line}} 行",
+      "sideLastCommit": "上次提交",
+      "sideMine": "我的版本",
+      "block": {
+        "unreadable": "git 讀不到這個 repo：{{error}}",
+        "detached": "沒有在任何分支上（detached HEAD），不能提交。",
+        "operation": "{{name}} 還沒完成，先在終端機處理。",
+        "conflicts": "還有 {{count}} 個衝突沒解決，先在終端機處理。",
+        "too_many": "改動超過 {{max}} 個檔案，請在終端機提交。",
+        "nothing": "沒有要提交的修改。"
+      },
+      "kind": {
+        "private_key": "私鑰",
+        "aws_access_key": "AWS 金鑰",
+        "github_token": "GitHub token",
+        "anthropic_key": "Anthropic API key",
+        "openai_key": "OpenAI API key",
+        "slack_token": "Slack token",
+        "google_api_key": "Google API key",
+        "assignment": "像密碼或 key 的值",
+        "binary": "不是文字檔，沒辦法檢查",
+        "too_large": "檔案太大，沒辦法檢查"
+      }
     }
   },
   "install": {

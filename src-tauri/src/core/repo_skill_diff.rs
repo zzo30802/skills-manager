@@ -305,6 +305,17 @@ fn mine_base(root: &Path, upstream: Option<&str>, mine: Mine) -> Result<String> 
     }
 }
 
+/// Every change not committed in the clone at `root`, with paths relative
+/// to it; every file, in a clone without a commit.
+pub fn uncommitted(root: &Path, limits: Limits) -> Result<Changes> {
+    let base = if git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).is_ok() {
+        "HEAD".to_string()
+    } else {
+        empty_tree(root)?
+    };
+    read_mine(root, &base, "", limits)
+}
+
 /// The changes to the skill at `skill_dir` in the clone at `root`.
 pub fn skill_changes(root: &Path, skill_dir: &Path, mine: Mine, limits: Limits) -> SkillChanges {
     let sub = skill_dir

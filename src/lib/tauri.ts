@@ -472,6 +472,54 @@ export const fetchLibraryRepos = (force: boolean) =>
 export const forgetLibraryRepo = (relPath: string) =>
   invoke<number>("forget_library_repo", { relPath });
 
+/** Why nothing can be committed in a clone now. */
+export type CommitBlock =
+  | { code: "unreadable"; error: string }
+  | { code: "detached" }
+  | { code: "operation"; name: string }
+  | { code: "conflicts"; count: number }
+  | { code: "too_many"; max: number }
+  | { code: "nothing" };
+
+/** The changed files of one skill, or of none (`skill_id` null). */
+export interface CommitGroup {
+  skill_id: string | null;
+  name: string | null;
+  /** The skill's folder, relative to the clone. */
+  path: string | null;
+  /** Paths relative to the clone. */
+  entries: SkillSourceDiffEntry[];
+}
+
+export interface CommitPreview {
+  repo: string;
+  branch: string | null;
+  trial: boolean;
+  /** Why nothing can be committed; `groups` is empty then. */
+  block: CommitBlock | null;
+  groups: CommitGroup[];
+}
+
+/** Something in an added line that looks like a secret, or a file not checked. */
+export interface SecretHit {
+  id: string;
+  path: string;
+  /** 0 for a whole file that could not be read. */
+  line: number;
+  kind: string;
+  masked: string;
+}
+
+export type CommitOutcome =
+  | { result: "committed"; commit: string; files: number }
+  | { result: "blocked"; hits: SecretHit[] };
+
+export const previewRepoCommit = (relPath: string) =>
+  invoke<CommitPreview>("preview_repo_commit", { relPath });
+
+export const commitRepoChanges = (relPath: string, paths: string[], message: string, allowed: string[]) =>
+  invoke<CommitOutcome>("commit_repo_changes", { relPath, paths, message, allowed });
+
 export const setLibraryRepoTrial = (relPath: string, trial: boolean) =>
   invoke<void>("set_library_repo_trial", { relPath, trial });
 

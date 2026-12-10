@@ -675,7 +675,7 @@ pub async fn reveal_skill_folder(
 
 /// Files larger than this are flagged but not sent to the frontend — the
 /// line diff is O(n²), so previewing a huge file would hang the UI.
-const MAX_DIFF_FILE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_DIFF_FILE_BYTES: usize = 256 * 1024;
 
 /// Classify a file's bytes for diffing: oversized and binary files get a
 /// summary row instead of a text body.
@@ -902,7 +902,7 @@ fn fit_text_budget(entry: &mut SkillSourceDiffEntryDto, text_bytes: &mut usize) 
 
 /// The changes git found in a skill as diff entries, within the preview's
 /// text budget.
-fn repo_diff_entries(changes: repo_skill_diff::Changes) -> RepoSkillDiffListDto {
+pub(crate) fn repo_diff_entries(changes: repo_skill_diff::Changes) -> RepoSkillDiffListDto {
     use repo_skill_diff::{ChangeKind, Content};
 
     let side = |content: Content| match content {
