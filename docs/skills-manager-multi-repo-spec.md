@@ -406,6 +406,10 @@ GitHub 上 skill 撞名很常見。各家做法：Vercel skills、openskills 覆
    - 修好「來源」篩選：Git Repo 的 skill 依 clone 分組（現在全部落在「未分類」）。「從技能庫新增」選來源 → 「全選 Skill」→「新增」就是整組部署；技能庫「依來源分組」也照 clone 分。不加新按鈕。
    - 「會呼叫」：偵測 skill 資料夾裡的 `.md`（SKILL.md、rules/、references/ 等；略過 eval/、examples/、tests/），寫成 `/名稱`、而且是同一個 clone 裡的 skill 才算，含間接呼叫。「從技能庫新增」勾了會呼叫別人、但對方沒勾時，提醒「偵測到會呼叫：…（可能不完整）」並提供「一起選」；skill 詳情列出「會呼叫」。
    - 偵測必然不完整：真的 skillevol-loop 需要 17 個，這個範圍找到 11 個、誤判 1 個（被 rules 檔提到的範例 skill），漏 7 個（執行時才決定的 mutator）。整組用的 repo 還是靠「來源」＋「全選 Skill」。
+   - 【已確認 2026-12-12】改寫法規則：除了 `/名稱`，有連字號的完整名字出現就算（反引號、括號、`名稱::路徑`、中文緊貼、路徑 `.agents/skills/名稱/…` 都算）；網址裡的不算；部分名稱不算（`a-b-c` 不算 `a-b`）；沒有連字號的單字名字仍要寫 `/名稱`。
+     - 原因：skillevol 有 2 個是寫成「交給 `skillevol-form-subsop`」「（skillevol-form-rule-file）」，沒有斜線，是我們規則漏掉的。
+     - 改完後用真的 skillevol 實測：找到 13 個（12 個對、誤判 1 個 plan-with-class-diagram，仍是 rules 檔裡的範例），漏 5 個。
+     - 漏的 5 個是 repo 本身的問題，不再改規則：skillevol-derive-script 寫成舊名字 `/skill-form-script`；skillevol-form-frontmatter、form-purpose、form-template-file、derive-script 只寫在 README 和 `specs/` 草稿的 mutation-selection.md（Rule 6），發佈的版本沒有寫。
    - 延後：Claude plugin 清單（`.claude-plugin/plugin.json`、`marketplace.json`）分組，遇到有清單的 repo 再做。
 3. **試用畫面（只讀）**【已確認 2026-12-08】：Git Repo skill 的詳情加兩個差異分頁：
    - 「我的修改」：作者原版 ↔ 我的版本，等於 `git diff HEAD` 加上未追蹤的檔案（不含 .gitignore 的）。
@@ -435,7 +439,7 @@ GitHub 上 skill 撞名很常見。各家做法：Vercel skills、openskills 覆
      - 【建議】搬進來的 skill，詳情的「作者更新」改成看原作者（搬來時 → 最新），不再顯示我自己 repo 遠端的新 commit（那個看「Git Repo」頁的「落後 N」）；「我的修改」左邊改叫「上次提交」。
      - 【建議】「不再追蹤」只在那個 skill 有更新時出現（平常沒東西可按）；「不再追蹤（N）」裡可以「恢復追蹤」。
      - 【建議】作者改名的判斷：先看 SKILL.md 搬去哪；認不出時看其他檔案大多搬去哪；再不行找同一層新出現、`name` 一樣的 skill。都找不到才算「作者已刪除」。
-     - 「會呼叫」只看我拿的 skill 在作者最新版裡直接寫的 `/名稱`，不算間接呼叫。
+     - 「會呼叫」只看我拿的 skill 在作者最新版裡直接寫的名稱（寫法規則同第 2 步，2026-12-12 起），不算間接呼叫。
 6. 階段 3（commit、push）。
    【已確認 2026-12-11】
    - 拆兩半：6a 不含 AI（看差異、勾檔案、密鑰檢查、自己寫訊息、commit、push、快轉拉取）；6b 再加 AI review 和產生訊息（待決定 4 到時再問）。
@@ -490,6 +494,7 @@ GitHub 上 skill 撞名很常見。各家做法：Vercel skills、openskills 覆
 3. ~~來源記錄檔的位置和格式~~ → 已決定：目的 repo 根目錄的 `.skill-sources.json`（第 4 步）。
 4. ~~快取放哪裡；試用 clone 和快取怎麼共用~~ → 已決定：App 的隱藏快取，第一次從試用 clone 複製（第 5 步）。
 5. 原作者的「安裝 Skill」要保留原樣，還是改成引導 clone 試用。
+   - 【已確認 2026-12-12】先修一處：「Git 安裝」的預覽也照 §5.9，有標準位置就只列標準位置的 skill，其他的列在「略過：不在標準位置（N）」。原因：skillevol 的 `specs/` 草稿被列成第二個 skillevol-loop。其他部分仍待決定。
 
 ## 8. 開發與測試
 
@@ -586,6 +591,8 @@ npm run test
 
 - [ ] clone 一個 skill 放在 `.agents/skills` 的真實 repo（例如 skillevol），技能庫只看得到 `.agents/skills` 的 skill、不重複，「Git Repo」頁列出略過的 SKILL.md；原有 skill 和專案連結都沒變。
 - [ ] 從技能庫新增時依「來源」選 skillevol 能整組「全選 Skill」；只勾 skillevol-loop 會提示它會呼叫但沒選的 skill，按「一起選」後部署，在專案裡實際跑 skillevol-loop 不缺 skill（偵測漏掉的要記下來）。
+- [ ] 只勾 skillevol-loop 時，「會呼叫但未選」列出 13 個，含 skillevol-form-subsop、skillevol-form-rule-file。
+- [ ] 「安裝 Skill」→「Git 安裝」貼 skillevol 網址按「複製並預覽」，只列 23 個 skill，「略過：不在標準位置（1）」展開是 `specs/` 下的 skillevol-loop。
 - [ ] 試用中改了 skill，「我的修改」顯示的差異和 `git diff $(git merge-base HEAD @{u})` 一致（本機 commit 和未提交的都算）。
 - [ ] 搬進我的 repo 後，專案連結指向新位置、來源記錄正確，原試用 clone 沒被改動。
 - [ ] 標成「試用中」的 repo 沒有「推送…」；在自己的 repo 用「提交…」只提交勾選的檔案、「推送…」推到 GitHub、別處推新版後「拉取…」，結果和終端機 `git log`、`git status` 一致。
