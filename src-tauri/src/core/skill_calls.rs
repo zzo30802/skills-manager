@@ -3,13 +3,15 @@
 //! The skill format has no way to declare that one skill needs another, so a
 //! family of skills (an entry skill that delegates to the rest) can only be
 //! told apart by what its files say. A skill calls another when one of its
-//! Markdown files names it as `/name` and that skill is in the same clone.
+//! Markdown files names it and that skill is in the same clone: as `/name`,
+//! or, for a name with a hyphen, by the name alone however it is written
+//! (`` `skill-name` ``, `skill-name::rules/a.md`, a path through its folder).
 //!
 //! This is a hint and never complete: a skill that picks whom to call while
 //! it runs (`/<chosen-mutator>`) names nobody, and a file that only mentions
 //! another skill reads as a call.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -38,6 +40,13 @@ static CALL: OnceLock<Regex> = OnceLock::new();
 
 fn call_pattern() -> &'static Regex {
     CALL.get_or_init(|| Regex::new(r"(?:^|[^\w/.\-])/([A-Za-z0-9][A-Za-z0-9_\-]*)").unwrap())
+}
+
+/// A URL: it names a page, not a skill.
+static URL: OnceLock<Regex> = OnceLock::new();
+
+fn url_pattern() -> &'static Regex {
+    URL.get_or_init(|| Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+").unwrap())
 }
 
 /// The Markdown files of the skill at `dir` that hold its instructions.
@@ -87,11 +96,24 @@ pub(crate) fn is_instruction_path(rel: &str) -> bool {
             .any(|dir| dir.starts_with('.') || NOT_INSTRUCTIONS.contains(&dir.as_str()))
 }
 
-/// The names `/name` in `text`, lowercased.
-pub(crate) fn called_names(text: &str) -> impl Iterator<Item = String> + '_ {
-    call_pattern()
+/// The names `text` can call a skill by, lowercased: every `/name`, and
+/// every whole word with a hyphen outside URLs, however it is quoted and
+/// also as a part of a path. A word without a hyphen is too often plain
+/// prose (`review the code`) to count without its slash.
+pub(crate) fn called_names(text: &str) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = call_pattern()
         .captures_iter(text)
         .map(|caps| caps[1].to_lowercase())
+        .collect();
+    let prose = url_pattern().replace_all(text, " ");
+    let words = prose.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    for word in words {
+        let word = word.trim_matches('-');
+        if word.contains('-') {
+            names.insert(word.to_lowercase());
+        }
+    }
+    names
 }
 
 /// For every Git project skill on disk that calls another skill of its clone,
@@ -253,10 +275,10 @@ mod tests {
         // Nor do hidden folders.
         fs::create_dir_all(loop_dir.join(".notes")).unwrap();
         fs::write(loop_dir.join(".notes/todo.md"), "/family-sample\n").unwrap();
-        // Paths and URLs are not calls; neither is the skill itself.
+        // URLs are not calls; neither is the skill itself.
         fs::write(
-            loop_dir.join("rules/paths.md"),
-            "see .agents/skills/family-paths, ./family-paths and https://x.test/family-paths, /family-loop\n",
+            loop_dir.join("rules/links.md"),
+            "see https://x.test/family-url and http://x.test/a/family-url, /family-loop\n",
         )
         .unwrap();
         let define = skills.join("family-define");
@@ -266,7 +288,7 @@ mod tests {
         let form = skills.join("family-form");
         write_skill(&form, "family-form", "");
         write_skill(&skills.join("family-sample"), "family-sample", "");
-        write_skill(&skills.join("family-paths"), "family-paths", "");
+        write_skill(&skills.join("family-url"), "family-url", "");
         // A skill of another clone with a name the loop uses is not its callee.
         let other = lib.clone_at("other");
         write_skill(&other.join("family-run"), "family-run", "");
@@ -284,6 +306,58 @@ mod tests {
         // Skills that call nobody are left out.
         assert!(!calls.contains_key(&lib.id(&run)));
         assert_eq!(calls.len(), 2);
+    }
+
+    #[test]
+    fn a_name_with_a_hyphen_is_a_call_however_it_is_written() {
+        let lib = Library::new();
+        let repo = lib.clone_at("family");
+        let caller = repo.join("family-loop");
+        write_skill(
+            &caller,
+            "family-loop",
+            "交給 `family-quoted`；改抽成 RuleFile（family-paren）。\n\
+             見 `family-ref::rules/a.md`，再交給family-cjk。\n\
+             讀 .agents/skills/family-path/rules/a.md。\n\
+             Not a call: family-run-extra.\n\
+             review the code, then /solo.",
+        );
+        let callees: Vec<PathBuf> = [
+            "family-quoted",
+            "family-paren",
+            "family-ref",
+            "family-cjk",
+            "family-path",
+            "solo",
+        ]
+        .iter()
+        .map(|name| {
+            let dir = repo.join(name);
+            write_skill(&dir, name, "");
+            dir
+        })
+        .collect();
+        write_skill(&repo.join("family-run"), "family-run", "");
+        // A word without a hyphen needs its slash.
+        write_skill(&repo.join("review"), "review", "");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        assert_eq!(
+            lib.calls().get(&lib.id(&caller)).cloned(),
+            Some(sorted(callees.iter().map(|dir| lib.id(dir)).collect()))
+        );
+    }
+
+    #[test]
+    fn called_names_keeps_slashed_words_and_hyphenated_words_outside_urls() {
+        let names = called_names(
+            "/Solo and `Two-Part`, a/plain, https://x.test/in-url ftp://h/also-url -edge- my_tool-x",
+        );
+        // `-edge-` is the word `edge`, without a hyphen of its own.
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            vec!["my_tool-x", "solo", "two-part"]
+        );
     }
 
     #[test]

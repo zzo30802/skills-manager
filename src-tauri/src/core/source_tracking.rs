@@ -1506,6 +1506,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_skill_named_without_a_slash_is_called_too() {
+        let env = Env::new();
+        env.take("a");
+        env.author(&[
+            (
+                "skills/form-sub/SKILL.md",
+                Some(&skill_md("form-sub", "Forms.")),
+            ),
+            (
+                "skills/a/rules/delegate.md",
+                Some("交給 `form-sub`；不是 https://x.test/form-sub。"),
+            ),
+        ]);
+        env.fetch();
+        assert_eq!(
+            env.new_skills(),
+            vec![("skills/form-sub".to_string(), vec!["ios/a".to_string()])]
+        );
+    }
+
+    #[test]
     fn a_new_skill_taken_into_another_repo_is_not_new() {
         let env = Env::new();
         env.take("a");
