@@ -194,7 +194,7 @@ fn standard_skill_dirs() -> Vec<String> {
 /// standard folder that is a link counts once, by where it points, and only
 /// when that is inside the clone. A link into part of another standard
 /// folder can list a skill twice; [`scan_library`] keeps it once.
-fn skills_in_standard_dirs(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn skills_in_standard_dirs(root: &Path) -> Vec<PathBuf> {
     let Ok(real_root) = root.canonicalize() else {
         return Vec::new();
     };

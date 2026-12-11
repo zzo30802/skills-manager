@@ -832,7 +832,9 @@
       "deselectAll": "取消全選",
       "namePlaceholder": "Skill 名稱",
       "confirm": "匯入選取項目",
-      "empty": "未找到可匯入的 Skill"
+      "empty": "未找到可匯入的 Skill",
+      "skipped": "略過：不在標準位置（{{count}}）",
+      "skippedHint": "這個 repo 的標準位置（例如 skills/、.agents/skills）有 skill，所以只列出那些。"
     },
     "scan": {
       "title": "掃描本機 Skill",

@@ -832,7 +832,9 @@
       "deselectAll": "取消全选",
       "namePlaceholder": "技能名称",
       "confirm": "导入选中项",
-      "empty": "未发现可导入的技能"
+      "empty": "未发现可导入的技能",
+      "skipped": "略过：不在标准位置（{{count}}）",
+      "skippedHint": "这个 repo 的标准位置（例如 skills/、.agents/skills）有 skill，所以只列出那些。"
     },
     "scan": {
       "title": "扫描本地 Skills 并导入",

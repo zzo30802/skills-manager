@@ -832,7 +832,9 @@
       "deselectAll": "Deselect All",
       "namePlaceholder": "Skill name",
       "confirm": "Import Selected",
-      "empty": "No importable skills found"
+      "empty": "No importable skills found",
+      "skipped": "Skipped: outside standard folders ({{count}})",
+      "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are listed."
     },
     "scan": {
       "title": "Scan Local Skills",

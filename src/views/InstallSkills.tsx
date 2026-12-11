@@ -34,6 +34,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
+import { GitPreviewSkipped } from "../components/GitPreviewSkipped";
 import { getErrorMessage, getErrorKind } from "../lib/error";
 
 const MARKET_PAGE_SIZE = 24;
@@ -1543,6 +1544,7 @@ export function InstallSkills() {
               </button>
             </div>
             <p className="mb-3 text-[13px] text-muted">{t("install.gitPreview.description")}</p>
+            <GitPreviewSkipped skipped={gitPreview.skipped} />
 
             {/* Select all / deselect all */}
             <div className="mb-2 flex gap-2">

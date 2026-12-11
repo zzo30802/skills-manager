@@ -389,6 +389,10 @@ pub struct GitSkillPreview {
 pub struct GitPreviewResult {
     pub temp_dir: String,
     pub skills: Vec<GitSkillPreview>,
+    /// Skill folders outside the standard folders of a source that has skills
+    /// in them, relative to the scan root: not offered, listed so that leaving
+    /// them out is never silent (§5.9).
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -1934,7 +1938,7 @@ pub async fn preview_git_install(
                 if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AppError::cancelled("Installation cancelled by user"));
                 }
-                let dirs = collect_git_skill_dirs(&downloaded.skill_dir);
+                let (dirs, skipped) = git_skill_dirs(&downloaded.skill_dir);
                 if dirs.is_empty() {
                     return Err(AppError::not_found("Downloaded source contains no skills"));
                 }
@@ -1961,6 +1965,7 @@ pub async fn preview_git_install(
                 Ok(GitPreviewResult {
                     temp_dir: downloaded.temp_dir.to_string_lossy().to_string(),
                     skills,
+                    skipped,
                 })
             })();
             if result.is_err() {
@@ -2005,7 +2010,7 @@ pub async fn preview_git_install(
 
         let build_preview = || -> Result<GitPreviewResult, AppError> {
             let skill_dir = resolve_skill_dir(&temp_dir, parsed.subpath.as_deref(), None)?;
-            let dirs = collect_git_skill_dirs(&skill_dir);
+            let (dirs, skipped) = git_skill_dirs(&skill_dir);
 
             let skills: Vec<GitSkillPreview> = dirs
                 .iter()
@@ -2031,6 +2036,7 @@ pub async fn preview_git_install(
             Ok(GitPreviewResult {
                 temp_dir: temp_dir.to_string_lossy().to_string(),
                 skills,
+                skipped,
             })
         };
 
@@ -3751,12 +3757,37 @@ fn skill_ssh_id(skill: &SkillRecord) -> Option<String> {
 /// Otherwise recursively walks for skill dirs (e.g. `category/<skill>` layouts).
 /// Returns an empty Vec when nothing is found — callers must handle that.
 pub fn collect_git_skill_dirs(skill_dir: &Path) -> Vec<PathBuf> {
+    git_skill_dirs(skill_dir).0
+}
+
+/// The skill folders a checkout at `skill_dir` offers, and the ones it leaves
+/// out, relative to `skill_dir`. Like a clone in the library (§5.9), a
+/// checkout with skills in its standard folders (`skills/`, `.agents/skills`
+/// …) offers only those: a draft elsewhere in the repository is not a second
+/// copy of a skill.
+pub fn git_skill_dirs(skill_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
     if is_valid_skill_dir(skill_dir) {
-        return vec![skill_dir.to_path_buf()];
+        return (vec![skill_dir.to_path_buf()], Vec::new());
     }
-    let mut dirs = scanner::collect_skill_dirs(skill_dir);
-    dirs.sort();
-    dirs
+    let mut all = scanner::collect_skill_dirs(skill_dir);
+    all.sort();
+    let mut standard = repo_library::skills_in_standard_dirs(skill_dir);
+    if standard.is_empty() {
+        return (all, Vec::new());
+    }
+    // A link into part of another standard folder lists a skill twice.
+    standard.sort();
+    standard.dedup();
+    // The full scan may reach a standard folder through a link to it
+    // (`.claude/skills` → `.agents/skills`): compare where folders really are.
+    let real = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let offered: HashSet<PathBuf> = standard.iter().map(|dir| real(dir)).collect();
+    let skipped = all
+        .iter()
+        .filter(|dir| !offered.contains(&real(dir)))
+        .map(|dir| skill_rel_key(skill_dir, dir))
+        .collect();
+    (standard, skipped)
 }
 
 /// Stable identifier for a discovered skill within a preview/confirm cycle.
@@ -4637,6 +4668,52 @@ mod tests {
         fs::create_dir_all(root.join("empty-category")).unwrap();
         let dirs = collect_git_skill_dirs(root);
         assert!(dirs.is_empty(), "no fallback to scan root when empty");
+    }
+
+    #[test]
+    fn git_skill_dirs_offers_only_the_standard_folders_and_lists_the_rest() {
+        // Like skillevol: the skills live in `.agents/skills`, `.claude/skills`
+        // links to them, a draft copy sits under `specs/`, and a skill has a
+        // SKILL.md of its own in `eval/`.
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        write_skill_at(root, ".agents/skills/a");
+        write_skill_at(root, ".agents/skills/b");
+        write_skill_at(root, ".agents/skills/a/eval/case-1");
+        write_skill_at(root, "specs/draft/a");
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", root.join(".claude/skills")).unwrap();
+
+        let (dirs, skipped) = git_skill_dirs(root);
+        let keys: Vec<String> = dirs.iter().map(|d| skill_rel_key(root, d)).collect();
+        assert_eq!(keys, vec![".agents/skills/a", ".agents/skills/b"]);
+        assert_eq!(skipped, vec!["specs/draft/a"]);
+        assert_eq!(collect_git_skill_dirs(root), dirs);
+    }
+
+    #[test]
+    fn git_skill_dirs_offers_a_skill_two_standard_folders_reach_once() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        write_skill_at(root, ".agents/skills/group/a");
+        std::os::unix::fs::symlink(".agents/skills/group", root.join("skills")).unwrap();
+
+        let (dirs, skipped) = git_skill_dirs(root);
+        let keys: Vec<String> = dirs.iter().map(|d| skill_rel_key(root, d)).collect();
+        assert_eq!(keys, vec![".agents/skills/group/a"]);
+        assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
+    #[test]
+    fn git_skill_dirs_without_standard_folders_offers_every_skill() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        write_skill_at(root, "in-progress/foo");
+        write_skill_at(root, "stable/baz");
+
+        let (dirs, skipped) = git_skill_dirs(root);
+        assert_eq!(dirs.len(), 2);
+        assert!(skipped.is_empty());
     }
 
     #[test]

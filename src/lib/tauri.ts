@@ -650,6 +650,8 @@ export interface GitSkillPreview {
 export interface GitPreviewResult {
   temp_dir: string;
   skills: GitSkillPreview[];
+  /** Skill folders left out because the repo has skills in its standard folders. */
+  skipped: string[];
 }
 
 export interface SkillInstallItem {
