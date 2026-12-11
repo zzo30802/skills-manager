@@ -32,7 +32,9 @@ dist-ssr
 *.sw?
 
 .claude
-docs
+docs/*
+# The fork's spec is versioned; new notes in docs stay local.
+!docs/skills-manager-multi-repo-spec.md
 reference
 CLAUDE.md
 AGENTS.md
