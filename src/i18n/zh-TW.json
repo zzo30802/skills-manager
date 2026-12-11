@@ -693,6 +693,55 @@
         "binary": "不是文字檔，沒辦法檢查",
         "too_large": "檔案太大，沒辦法檢查"
       }
+    },
+    "push": {
+      "open": "推送…",
+      "title": "推送 {{repo}}",
+      "to": "推送到 {{remote}} 的 {{branch}}",
+      "newBranch": "遠端還沒有這個分支，推送後會建立並追蹤它。",
+      "submit": "推送（{{count}} 個 commit）",
+      "running": "推送中…",
+      "done": "已推送 {{count}} 個 commit 到 {{branch}}",
+      "note": "一般推送，不會強制覆蓋遠端。",
+      "block": {
+        "unreadable": "git 讀不到這個 repo：{{error}}",
+        "trial": "試用中的 repo 不推送，commit 只留在這台電腦。",
+        "detached": "沒有在任何分支上（detached HEAD），不能推送。",
+        "no_remote": "沒有遠端可以推送。",
+        "operation": "{{name}} 還沒完成，先在終端機處理。",
+        "upstream_gone": "遠端已刪除 {{upstream}}，請在終端機決定要推到哪裡。",
+        "diverged": "遠端有 {{behind}} 個你還沒有的 commit，推送會被拒絕。兩邊都有新 commit，要等之後的合併功能或在終端機處理。",
+        "nothing": "沒有要推送的 commit。"
+      }
+    },
+    "pull": {
+      "open": "拉取…",
+      "title": "拉取 {{repo}}",
+      "from": "從 {{upstream}} 拉取 {{count}} 個 commit（上次 fetch 時的內容）",
+      "skills": "會變的 skill",
+      "otherFiles": "另外 {{count}} 個不屬於 skill 的檔案",
+      "kind": {
+        "changed": "更新",
+        "added": "新增",
+        "removed": "刪除"
+      },
+      "note": "只快轉，不合併。",
+      "submit": "拉取",
+      "running": "拉取中…",
+      "done": "已拉取 {{count}} 個 commit",
+      "block": {
+        "unreadable": "git 讀不到這個 repo：{{error}}",
+        "detached": "沒有在任何分支上（detached HEAD），不能拉取。",
+        "no_upstream": "這個分支沒有追蹤遠端分支。",
+        "upstream_gone": "遠端已刪除 {{upstream}}。",
+        "operation": "{{name}} 還沒完成，先在終端機處理。",
+        "uncommitted": "有 {{count}} 個未提交的修改，先提交再拉取。",
+        "diverged": "你有 {{ahead}} 個、遠端有 {{behind}} 個對方沒有的 commit，只能合併，App 不自動合併。要等之後的合併功能或在終端機處理。",
+        "nothing": "沒有要拉取的 commit。"
+      }
+    },
+    "commits": {
+      "more": "還有 {{count}} 個沒列出"
     }
   },
   "install": {

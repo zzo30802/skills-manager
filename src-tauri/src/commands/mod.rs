@@ -5,6 +5,7 @@ pub mod projects;
 pub mod repo_adopt;
 pub mod repo_commit;
 pub mod repo_move;
+pub mod repo_sync;
 pub mod source_tracking;
 pub mod scan;
 pub mod presets;

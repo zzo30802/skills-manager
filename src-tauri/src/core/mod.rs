@@ -29,6 +29,7 @@ pub mod repo_status;
 pub mod repo_lock;
 pub mod repo_commit;
 pub mod repo_skill_diff;
+pub mod repo_sync;
 pub mod scanner;
 pub mod scenario_service;
 pub mod skill_auto_updater;

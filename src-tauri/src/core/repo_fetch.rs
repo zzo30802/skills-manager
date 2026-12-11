@@ -148,7 +148,13 @@ pub(super) fn git_for_fetch(root: &Path, proxy: Option<&str>) -> Command {
 
 /// Run the fetch `cmd` without asking for input, stopped after `timeout`.
 /// The error is git's message, with any credentials in URLs taken out.
-pub(super) fn run_fetch(mut cmd: Command, timeout: Duration) -> Result<()> {
+pub(super) fn run_fetch(cmd: Command, timeout: Duration) -> Result<()> {
+    run_remote(cmd, timeout, "fetch")
+}
+
+/// Run `cmd`, the git command `what` that talks to a remote, as
+/// [`run_fetch`] does.
+pub(super) fn run_remote(mut cmd: Command, timeout: Duration, what: &str) -> Result<()> {
     cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     never_prompt(&mut cmd);
     let mut child = cmd.spawn().context("Failed to run git")?;
@@ -163,7 +169,7 @@ pub(super) fn run_fetch(mut cmd: Command, timeout: Duration) -> Result<()> {
             }
             Ok(None) => {
                 stop(&mut child);
-                anyhow::bail!("git fetch timed out after {}s", timeout.as_secs());
+                anyhow::bail!("git {what} timed out after {}s", timeout.as_secs());
             }
             Err(err) => {
                 stop(&mut child);
@@ -180,7 +186,7 @@ pub(super) fn run_fetch(mut cmd: Command, timeout: Duration) -> Result<()> {
         .unwrap_or_default();
     let message = redact_urls_in_text(String::from_utf8_lossy(&stderr).trim());
     if message.is_empty() {
-        anyhow::bail!("git fetch failed ({status})");
+        anyhow::bail!("git {what} failed ({status})");
     }
     anyhow::bail!("{message}")
 }

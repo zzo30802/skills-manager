@@ -520,6 +520,76 @@ export const previewRepoCommit = (relPath: string) =>
 export const commitRepoChanges = (relPath: string, paths: string[], message: string, allowed: string[]) =>
   invoke<CommitOutcome>("commit_repo_changes", { relPath, paths, message, allowed });
 
+export interface CommitLine {
+  sha: string;
+  subject: string;
+  author: string;
+  /** Seconds since the epoch. */
+  time: number;
+}
+
+export interface CommitList {
+  /** Newest first; at most 50. */
+  commits: CommitLine[];
+  total: number;
+}
+
+export type PushBlock =
+  | { code: "unreadable"; error: string }
+  | { code: "trial" }
+  | { code: "detached" }
+  | { code: "no_remote" }
+  | { code: "operation"; name: string }
+  | { code: "upstream_gone"; upstream: string }
+  | { code: "diverged"; behind: number }
+  | { code: "nothing" };
+
+export interface PushPreview {
+  remote: string;
+  /** Credentials taken out. */
+  url: string;
+  branch: string;
+  /** The remote has no such branch yet; the push creates it. */
+  new_branch: boolean;
+  head: string;
+  commits: CommitList;
+  block: PushBlock | null;
+}
+
+export type PullBlock =
+  | { code: "unreadable"; error: string }
+  | { code: "detached" }
+  | { code: "no_upstream" }
+  | { code: "upstream_gone"; upstream: string }
+  | { code: "operation"; name: string }
+  | { code: "uncommitted"; count: number }
+  | { code: "diverged"; ahead: number; behind: number }
+  | { code: "nothing" };
+
+export interface PulledSkill {
+  name: string;
+  path: string;
+  kind: "changed" | "added" | "removed";
+}
+
+export interface PullPreview {
+  upstream: string;
+  /** What the pull moves to, as of the last fetch. */
+  target: string;
+  head: string;
+  commits: CommitList;
+  skills: PulledSkill[];
+  /** Changed files in no skill. */
+  other_files: number;
+  block: PullBlock | null;
+}
+
+export const previewRepoPush = (relPath: string) => invoke<PushPreview>("preview_repo_push", { relPath });
+export const pushRepo = (relPath: string, head: string) => invoke<PushPreview>("push_repo", { relPath, head });
+export const previewRepoPull = (relPath: string) => invoke<PullPreview>("preview_repo_pull", { relPath });
+export const pullRepo = (relPath: string, head: string, target: string) =>
+  invoke<PullPreview>("pull_repo", { relPath, head, target });
+
 export const setLibraryRepoTrial = (relPath: string, trial: boolean) =>
   invoke<void>("set_library_repo_trial", { relPath, trial });
 

@@ -33,6 +33,11 @@ vi.mock("react-i18next", () => {
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../context/AppContext", () => ({ useApp: () => app }));
 vi.mock("../lib/tauri", () => api);
+vi.mock("../components/SyncDialog", () => ({
+  SyncDialog: (props: { repo: string; mode: string }) => (
+    <div data-testid="sync-dialog">{`${props.mode}:${props.repo}`}</div>
+  ),
+}));
 vi.mock("../components/CommitDialog", () => ({
   CommitDialog: (props: { repo: string; onCommitted: () => void }) => (
     <div data-testid="commit-dialog">
@@ -296,6 +301,27 @@ describe("GitRepos", () => {
     await click(buttonWith("committed"));
     expect(container.querySelector("[data-testid=commit-dialog]")).toBeNull();
     expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers a push for commits not pushed, except in a trial clone, and a pull when behind", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("demo", { trial: true }), repo("android-skills")]);
+    app.repoStatuses = [
+      status({ unpushed: 2 }),
+      status({ rel_path: "demo", unpushed: 1, behind: 3 }),
+      status({ rel_path: "android-skills" }),
+    ];
+    await render();
+    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
+    expect(row("skills-ios")).toContain("gitRepos.push.open");
+    expect(row("skills-ios")).not.toContain("gitRepos.pull.open");
+    expect(row("demo")).not.toContain("gitRepos.push.open");
+    expect(row("demo")).toContain("gitRepos.pull.open");
+    expect(row("android-skills")).not.toContain("gitRepos.push.open");
+
+    await click(buttonWith("gitRepos.push.open"));
+    expect(container.querySelector("[data-testid=sync-dialog]")?.textContent).toBe("push:skills-ios");
+    await click(buttonWith("gitRepos.pull.open"));
+    expect(container.querySelector("[data-testid=sync-dialog]")?.textContent).toBe("pull:demo");
   });
 
   it("has no trial switch for a missing clone", async () => {

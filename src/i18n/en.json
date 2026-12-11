@@ -693,6 +693,55 @@
         "binary": "Not text, not checked",
         "too_large": "Too large, not checked"
       }
+    },
+    "push": {
+      "open": "Push…",
+      "title": "Push {{repo}}",
+      "to": "Push to {{branch}} on {{remote}}",
+      "newBranch": "The remote has no such branch yet; the push creates it and the branch tracks it.",
+      "submit": "Push ({{count}} commits)",
+      "running": "Pushing…",
+      "done": "Pushed {{count}} commits to {{branch}}",
+      "note": "A normal push; the remote is never overwritten.",
+      "block": {
+        "unreadable": "git cannot read this repo: {{error}}",
+        "trial": "A repo you are trying out is not pushed; its commits stay on this Mac.",
+        "detached": "No branch is checked out (detached HEAD), so nothing can be pushed.",
+        "no_remote": "There is no remote to push to.",
+        "operation": "A {{name}} is not finished. Finish it in a terminal first.",
+        "upstream_gone": "{{upstream}} was deleted on the remote. Decide where to push in a terminal.",
+        "diverged": "The remote has {{behind}} commits you do not, so a push would be refused. Both sides have new commits: wait for merging, or handle it in a terminal.",
+        "nothing": "Nothing to push."
+      }
+    },
+    "pull": {
+      "open": "Pull…",
+      "title": "Pull {{repo}}",
+      "from": "Pull {{count}} commits from {{upstream}} (as of the last fetch)",
+      "skills": "Skills that change",
+      "otherFiles": "{{count}} more files not in a skill",
+      "kind": {
+        "changed": "Updated",
+        "added": "New",
+        "removed": "Removed"
+      },
+      "note": "Fast-forward only; never merges.",
+      "submit": "Pull",
+      "running": "Pulling…",
+      "done": "Pulled {{count}} commits",
+      "block": {
+        "unreadable": "git cannot read this repo: {{error}}",
+        "detached": "No branch is checked out (detached HEAD), so nothing can be pulled.",
+        "no_upstream": "This branch tracks no remote branch.",
+        "upstream_gone": "{{upstream}} was deleted on the remote.",
+        "operation": "A {{name}} is not finished. Finish it in a terminal first.",
+        "uncommitted": "{{count}} changes are not committed. Commit them before pulling.",
+        "diverged": "You have {{ahead}} and the remote has {{behind}} commits the other side does not. Only a merge can join them, and the app does not merge on its own: wait for merging, or handle it in a terminal.",
+        "nothing": "Nothing to pull."
+      }
+    },
+    "commits": {
+      "more": "{{count}} more not listed"
     }
   },
   "install": {
