@@ -344,7 +344,8 @@
       "author": "作者更新",
       "authorCount": "作者更新（{{count}}）",
       "compare": "跟作者比",
-      "compareCount": "跟作者比（{{count}}）"
+      "compareCount": "跟作者比（{{count}}）",
+      "compareRemote": "跟遠端比"
     },
     "sourceDiffUnavailable": "暫時無法讀取來源版本內容",
     "sourceDiff": {
@@ -541,8 +542,7 @@
       "sourceRemoved": "作者已刪除這個 skill。",
       "sourceUntracked": "已不再追蹤，不會提醒。",
       "sideTaken": "搬來時的作者版",
-      "sideLastCommit": "上次提交",
-      "compareHint": "作者最新版和你的版本差在哪，你的修改也算在內。"
+      "sideLastCommit": "上次提交"
     },
     "moveToRepo": {
       "action": "搬進我的 repo",
@@ -577,6 +577,20 @@
         "would_hide_others": "放進 {{dir}} 後 App 只看那裡，repo 的其他 Skill 會被略過",
         "inside_skill": "{{path}} 是 Skill 或另一個 repo"
       }
+    },
+    "compare": {
+      "version": "比對的版本",
+      "start": "我從這版開始",
+      "authorHint": "{{label}} 改過這個 skill 的版本。左邊是那一版，右邊是你現在的檔案。",
+      "remoteHint": "{{label}} 上改過這個 skill 的版本。左邊是那一版，右邊是你現在的檔案。",
+      "more": "只列出最近 {{count}} 版，共 {{total}} 版。",
+      "missing": "這一版沒有這個 skill，所以你的檔案都算新增。",
+      "same": "跟這一版一樣。",
+      "notFetched": "還沒下載作者的 repo。",
+      "noVersions": "沒有改過這個 skill 的版本。",
+      "nothing": "沒有可以比對的版本。",
+      "sideAuthor": "作者這一版",
+      "sideRemote": "遠端這一版"
     }
   },
   "gitRepos": {

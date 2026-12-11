@@ -47,6 +47,9 @@ vi.mock("./SkillSourceDiffViewer", () => ({
     </div>
   ),
 }));
+vi.mock("./SkillCompare", () => ({
+  SkillCompare: ({ skillId }: { skillId: string }) => <div data-testid="compare">{skillId}</div>,
+}));
 vi.mock("./SkillMarkdown", () => ({
   SkillMarkdown: ({ content, onRelativeLink }: { content: string; onRelativeLink?: (path: string) => void }) => (
     <div data-testid="markdown">
@@ -475,11 +478,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
     );
 
     await act(async () => tab('mySkills.docTabs.compareCount{"count":"1"}').click());
-    diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
-    expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideLatest|mySkills.repoChanges.sideMine");
-    expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toBe(
-      "mySkills.repoChanges.compareHint"
-    );
+    expect(document.body.querySelector("[data-testid=compare]")?.textContent).toBe("demo");
 
     await act(async () => tab('mySkills.docTabs.mineCount{"count":"1"}').click());
     diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
@@ -516,15 +515,35 @@ describe("SkillDetailPanel for a Git project skill", () => {
     expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.compare"))).toBe(false);
   });
 
-  it("goes back to the document when my version matches the author's latest again", async () => {
+  it("keeps comparing with the author when my version matches their latest again, to pick older versions", async () => {
     vi.mocked(api.getRepoSkillChanges)
       .mockResolvedValueOnce(changes({ mine: list([]), author: null, source: moved() }))
       .mockResolvedValueOnce(changes({ mine: list([]), author: null, source: moved({ compare: list([]) }) }));
     await render(true, repoSkill);
     await act(async () => tab('mySkills.docTabs.compareCount{"count":"1"}').click());
-    expect(document.body.querySelector("[data-testid=diff]")).not.toBeNull();
+    expect(document.body.querySelector("[data-testid=compare]")).not.toBeNull();
     await render(true, { ...repoSkill, updated_at: 1 });
-    expect(document.body.querySelector("[data-testid=diff]")).toBeNull();
+    expect(document.body.querySelector("[data-testid=compare]")).not.toBeNull();
+    expect(tab("mySkills.docTabs.compare").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("compares a skill of a clone with its remote, or its author when the clone is tried out", async () => {
+    const upstream = { ...list([]), upstream: "origin/main", fetched_at: null };
+    vi.mocked(api.getRepoSkillChanges)
+      .mockResolvedValueOnce(changes({ author: upstream }))
+      .mockResolvedValueOnce(changes({ author: upstream, trial: true }))
+      .mockResolvedValueOnce(changes({ author: null }));
+    await render(true, repoSkill);
+    await act(async () => tab("mySkills.docTabs.compareRemote").click());
+    expect(document.body.querySelector("[data-testid=compare]")?.textContent).toBe("demo");
+
+    await render(true, { ...repoSkill, updated_at: 1 });
+    expect(tab("mySkills.docTabs.compare").getAttribute("aria-selected")).toBe("true");
+    expect(tabLabels()).not.toContain("mySkills.docTabs.compareRemote");
+
+    // Tracking nothing: nothing to compare with.
+    await render(true, { ...repoSkill, updated_at: 2 });
+    expect(tabLabels().some((label) => label?.startsWith("mySkills.docTabs.compare"))).toBe(false);
     expect(tab("mySkills.docTabs.local").getAttribute("aria-selected")).toBe("true");
   });
 

@@ -43,6 +43,7 @@ import {
   type ToolInfo,
 } from "../lib/tauri";
 import { SkillSourceDiffViewer } from "./SkillSourceDiffViewer";
+import { SkillCompare } from "./SkillCompare";
 import { DetailSheet } from "./DetailSheet";
 import { SkillMarkdown } from "./SkillMarkdown";
 import { AgentToggleSection, type AgentToggleItem } from "./AgentToggleSection";
@@ -162,11 +163,18 @@ function SkillDetailPanelContent({
   const source = repoChanges?.source ?? null;
   const authorChanges = shownChanges((source ? source.author : repoChanges?.author) ?? undefined);
   const compareChanges = shownChanges(source?.compare ?? undefined);
+  // Mine side by side with a version picked from the author's (a skill moved
+  // in, once their repository is downloaded) or the remote's history.
+  const compareTab = source
+    ? source.change.kind === "not_fetched" ? null : "compare"
+    : repoChanges?.author
+      ? repoChanges.trial ? "compare" : "compareRemote"
+      : null;
   const contentTab: ContentTab =
     (!supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source"))
     || (requestedTab === "mine" && !mineChanges)
     || (requestedTab === "author" && !authorChanges)
-    || (requestedTab === "compare" && !compareChanges)
+    || (requestedTab === "compare" && !compareTab)
       ? "local"
       : requestedTab;
   const localDocVersion = `${skill.id}:${skill.updated_at}`;
@@ -442,7 +450,12 @@ function SkillDetailPanelContent({
       : []),
     ...(mineChanges ? [{ key: "mine" as const, label: changesTabLabel(t, "mine", mineChanges) }] : []),
     ...(authorChanges ? [{ key: "author" as const, label: changesTabLabel(t, "author", authorChanges) }] : []),
-    ...(compareChanges ? [{ key: "compare" as const, label: changesTabLabel(t, "compare", compareChanges) }] : []),
+    ...(compareTab
+      ? [{
+          key: "compare" as const,
+          label: compareChanges ? changesTabLabel(t, "compare", compareChanges) : t(`mySkills.docTabs.${compareTab}`),
+        }]
+      : []),
     { key: "files", label: t("mySkills.docTabs.files") },
   ];
 
@@ -486,15 +499,8 @@ function SkillDetailPanelContent({
         updatedSide={t("mySkills.repoChanges.sideLatest")}
       />
     );
-  } else if (contentTab === "compare" && compareChanges) {
-    body = (
-      <RepoChangesBody
-        list={compareChanges}
-        hints={[t("mySkills.repoChanges.compareHint")]}
-        originalSide={t("mySkills.repoChanges.sideLatest")}
-        updatedSide={t("mySkills.repoChanges.sideMine")}
-      />
-    );
+  } else if (contentTab === "compare") {
+    body = <SkillCompare skillId={skill.id} reloadKey={repoChanges} />;
   } else if (contentTab === "author" && authorChanges && repoChanges?.author) {
     const { upstream, fetched_at } = repoChanges.author;
     body = (

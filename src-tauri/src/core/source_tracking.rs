@@ -1119,6 +1119,66 @@ pub fn skill_source_diff(
     })
 }
 
+/// Where the author's versions of a skill moved in are read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorVersions {
+    /// The author's repository.
+    pub url: String,
+    /// The app's copy of it.
+    pub cache: PathBuf,
+    /// The author's latest commit, as last fetched; `None` before the first
+    /// fetch.
+    pub latest: Option<String>,
+    /// The commit the copy was taken from.
+    pub taken: String,
+    /// Where the skill is in the author's repository: where it was taken
+    /// from, then where the author moved it to, if they did.
+    pub paths: Vec<String>,
+}
+
+/// The author's side of the skill at `skill_dir` in the clone at `root`;
+/// `None` when it was not moved in.
+pub fn author_versions(root: &Path, skill_dir: &Path) -> Option<AuthorVersions> {
+    let rel = repo_library::rel_string(skill_dir, root)?;
+    let file = match skill_sources::read(root) {
+        Ok(file) => file,
+        Err(err) => {
+            log::warn!("source tracking: {err:#}");
+            return None;
+        }
+    };
+    let source = file
+        .skills
+        .into_iter()
+        .find(|entry| entry.path == rel)?
+        .source;
+    let cache = cache_path(&url_key(&source.url));
+    let latest = is_cache(&cache)
+        .then(|| {
+            let latest_ref = match &source.branch {
+                Some(branch) => format!("refs/remotes/origin/{branch}"),
+                None => HEAD_REF.to_string(),
+            };
+            commit_of(&cache, &latest_ref)
+        })
+        .flatten();
+    let mut paths = vec![source.path.clone()];
+    if let Some(latest) = &latest {
+        if let (SourceChange::Renamed { to }, _) =
+            change_of(&cache, &source.commit, latest, &source.path)
+        {
+            paths.push(to);
+        }
+    }
+    Some(AuthorVersions {
+        url: source.url,
+        cache,
+        latest,
+        taken: source.commit,
+        paths,
+    })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -1737,6 +1797,148 @@ mod tests {
 
         set_tracked(&env.store, "mine/ios/a", false).unwrap();
         assert!(!env.diff("a").unwrap().tracked);
+    }
+
+    mod compare {
+        use super::*;
+        use crate::core::skill_compare::{self, Side};
+
+        fn subjects(env: &Env, name: &str) -> Vec<(String, bool)> {
+            let versions =
+                skill_compare::versions(&env.mine(), &env.mine().join("ios").join(name)).unwrap();
+            assert_eq!(versions.error, None);
+            versions
+                .versions
+                .into_iter()
+                .map(|v| (v.subject, v.start))
+                .collect()
+        }
+
+        fn at(env: &Env, name: &str, sha: &str) -> (Vec<String>, bool) {
+            let compared = skill_compare::compare_at(
+                &env.mine(),
+                &env.mine().join("ios").join(name),
+                sha,
+                LIMITS,
+            )
+            .unwrap();
+            let changes = Some(Ok(compared.changes));
+            (listed(&changes), compared.missing)
+        }
+
+        #[test]
+        fn a_moved_skill_lists_its_authors_versions_with_the_one_taken() {
+            let env = Env::new();
+            env.take("a");
+            let not_yet = skill_compare::versions(&env.mine(), &env.mine().join("ios/a")).unwrap();
+            assert_eq!(not_yet.side, Side::Author);
+            assert!(not_yet.not_fetched);
+            assert!(not_yet.versions.is_empty());
+
+            env.author(&[("skills/b/SKILL.md", Some(&skill_md("b", "Not a.")))]);
+            env.author(&[("skills/a/SKILL.md", Some(&skill_md("a", "Newer.")))]);
+            env.fetch();
+            let versions = skill_compare::versions(&env.mine(), &env.mine().join("ios/a")).unwrap();
+            assert_eq!(versions.side, Side::Author);
+            assert_eq!(versions.label, env.remote().to_string_lossy());
+            assert!(!versions.not_fetched);
+            assert_eq!(versions.total, 2);
+            assert_eq!(
+                subjects(&env, "a"),
+                vec![("author".to_string(), false), ("author".to_string(), true)]
+            );
+
+            let [latest, taken] = [0, 1].map(|i| versions.versions[i].sha.clone());
+            assert_eq!(
+                at(&env, "a", &latest),
+                (vec!["M SKILL.md".to_string()], false)
+            );
+            assert_eq!(at(&env, "a", &taken), (Vec::new(), false));
+        }
+
+        #[test]
+        fn a_renamed_skill_is_followed_into_its_new_folder() {
+            let env = Env::new();
+            env.take("b");
+            let taken = run(&env.work(), &["rev-parse", "HEAD"]);
+            env.author_mv("skills/b", "skills/b2");
+            env.author(&[(
+                "skills/b2/SKILL.md",
+                Some(&skill_md("b", "Moved and changed.")),
+            )]);
+            env.fetch();
+            let subjects: Vec<String> = subjects(&env, "b").into_iter().map(|s| s.0).collect();
+            assert_eq!(subjects, vec!["author", "mv", "author"]);
+            let latest = run(&env.work(), &["rev-parse", "HEAD"]);
+            assert_eq!(
+                at(&env, "b", &latest),
+                (vec!["M SKILL.md".to_string()], false)
+            );
+            assert_eq!(at(&env, "b", &taken), (Vec::new(), false));
+        }
+
+        #[test]
+        fn a_version_from_before_the_author_wrote_the_skill_has_it_missing() {
+            let env = Env::new();
+            let first = run(&env.work(), &["rev-list", "--max-parents=0", "HEAD"]);
+            env.author(&[("skills/e/SKILL.md", Some(&skill_md("e", "New.")))]);
+            env.take("e");
+            env.fetch();
+            let (files, missing) = at(&env, "e", &first);
+            assert!(missing);
+            assert_eq!(files, vec!["A SKILL.md"]);
+        }
+
+        #[test]
+        fn a_skill_the_author_copied_before_deleting_is_read_from_where_it_was_taken_while_there() {
+            let env = Env::new();
+            env.take("b");
+            env.author(&[(
+                "skills/b2/SKILL.md",
+                Some(&skill_md("b", "Moved and changed.")),
+            )]);
+            let copied = run(&env.work(), &["rev-parse", "HEAD"]);
+            env.author(&[("skills/b/SKILL.md", None)]);
+            env.fetch();
+            assert_eq!(
+                env.change("b"),
+                SourceChange::Renamed {
+                    to: "skills/b2".to_string()
+                }
+            );
+            assert_eq!(at(&env, "b", &copied), (Vec::new(), false));
+            let latest = run(&env.work(), &["rev-parse", "HEAD"]);
+            assert_eq!(
+                at(&env, "b", &latest),
+                (vec!["M SKILL.md".to_string()], false)
+            );
+        }
+
+        #[test]
+        fn a_version_taken_that_the_author_rewrote_away_is_not_marked() {
+            let env = Env::new();
+            env.take("a");
+            env.fetch();
+            run(&env.work(), &["commit", "--amend", "-q", "-m", "rewritten"]);
+            run(&env.work(), &["push", "-q", "-f", "origin", "main"]);
+            env.fetch();
+            assert_eq!(subjects(&env, "a"), vec![("rewritten".to_string(), false)]);
+        }
+
+        #[test]
+        fn a_skill_of_my_own_in_a_repo_tracking_nothing_has_no_versions() {
+            let env = Env::new();
+            fs::create_dir_all(env.mine().join("ios/own")).unwrap();
+            fs::write(
+                env.mine().join("ios/own/SKILL.md"),
+                skill_md("own", "Mine."),
+            )
+            .unwrap();
+            assert_eq!(
+                skill_compare::versions(&env.mine(), &env.mine().join("ios/own")),
+                None
+            );
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub mod scanner;
 pub mod scenario_service;
 pub mod skill_auto_updater;
 pub mod skill_calls;
+pub mod skill_compare;
 pub mod skill_metadata;
 pub mod skill_sources;
 pub mod source_tracking;

@@ -344,7 +344,8 @@
       "author": "Author's updates",
       "authorCount": "Author's updates ({{count}})",
       "compare": "Vs author",
-      "compareCount": "Vs author ({{count}})"
+      "compareCount": "Vs author ({{count}})",
+      "compareRemote": "Vs remote"
     },
     "sourceDiffUnavailable": "Source content is unavailable right now",
     "sourceDiff": {
@@ -541,8 +542,7 @@
       "sourceRemoved": "The author deleted this skill.",
       "sourceUntracked": "Not followed: no reminders.",
       "sideTaken": "Author's version when moved",
-      "sideLastCommit": "Last commit",
-      "compareHint": "How the author's latest differs from your version, your changes included."
+      "sideLastCommit": "Last commit"
     },
     "moveToRepo": {
       "action": "Move into my repo",
@@ -577,6 +577,20 @@
         "would_hide_others": "In {{dir}} the app would look only there and leave out the repo's other skills",
         "inside_skill": "{{path}} is a skill or another repo"
       }
+    },
+    "compare": {
+      "version": "Version to compare",
+      "start": "I started here",
+      "authorHint": "Versions of {{label}} that changed this skill. Left: that version. Right: your files now.",
+      "remoteHint": "Versions on {{label}} that changed this skill. Left: that version. Right: your files now.",
+      "more": "Only the latest {{count}} of {{total}} are listed.",
+      "missing": "This version has no such skill, so all your files show as added.",
+      "same": "Same as this version.",
+      "notFetched": "The author's repo isn't downloaded yet.",
+      "noVersions": "No version changed this skill.",
+      "nothing": "Nothing to compare with.",
+      "sideAuthor": "Author's version",
+      "sideRemote": "Remote version"
     }
   },
   "gitRepos": {

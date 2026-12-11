@@ -16,7 +16,7 @@ use crate::core::{
     install_cancel::InstallCancelRegistry,
     installer, path_guard, repo_library,
     repo_lock::RepoLock,
-    repo_skill_diff, scanner, scenario_service,
+    repo_skill_diff, scanner, scenario_service, skill_compare,
     skill_metadata::{self, is_valid_skill_dir},
     skill_store::{SkillRecord, SkillStore, SkillTargetRecord},
     sync_engine, sync_metadata,
@@ -972,6 +972,79 @@ fn repo_diff_list(changes: Result<repo_skill_diff::Changes, String>) -> RepoSkil
     }
 }
 
+const REPO_DIFF_LIMITS: repo_skill_diff::Limits = repo_skill_diff::Limits {
+    max_files: MAX_DIFF_ENTRIES,
+    max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
+};
+
+/// The clone holding the Git project skill `skill_id`, and the skill's folder.
+fn repo_skill_dirs(store: &SkillStore, skill_id: &str) -> Result<(PathBuf, PathBuf), AppError> {
+    let skill = store
+        .get_skill_by_id(skill_id)
+        .map_err(AppError::db)?
+        .ok_or_else(|| AppError::not_found("Skill not found"))?;
+    if skill.source_type != repo_library::SOURCE_TYPE_REPO {
+        return Err(AppError::invalid_input("Not a Git project skill"));
+    }
+    let skill_dir = PathBuf::from(&skill.central_path);
+    if !skill_dir.is_dir() {
+        return Err(AppError::not_found("The skill's folder is not on disk"));
+    }
+    let root = repo_library::enclosing_repo_root(&skill_dir, &central_repo::skills_dir())
+        .ok_or_else(|| AppError::not_found("The skill is not in a Git project"))?;
+    Ok((root, skill_dir))
+}
+
+/// The versions a Git project skill can be compared with: its author's, for
+/// a skill moved in, else the remote's; `None` when it has neither.
+#[tauri::command]
+pub async fn get_skill_compare_versions(
+    skill_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<Option<skill_compare::Versions>, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, skill_dir) = repo_skill_dirs(&store, &skill_id)?;
+        Ok(skill_compare::versions(&root, &skill_dir))
+    })
+    .await?
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillCompareDto {
+    /// The skill is not in that version.
+    pub missing: bool,
+    /// That version → the files on disk.
+    #[serde(flatten)]
+    pub list: RepoSkillDiffListDto,
+}
+
+/// A Git project skill on disk against the version `sha` of the other side.
+/// Read-only.
+#[tauri::command]
+pub async fn get_skill_compare_at(
+    skill_id: String,
+    sha: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<SkillCompareDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, skill_dir) = repo_skill_dirs(&store, &skill_id)?;
+        let compared = skill_compare::compare_at(&root, &skill_dir, &sha, REPO_DIFF_LIMITS);
+        Ok(match compared {
+            Ok(compared) => SkillCompareDto {
+                missing: compared.missing,
+                list: repo_diff_entries(compared.changes),
+            },
+            Err(err) => SkillCompareDto {
+                missing: false,
+                list: repo_diff_list(Err(format!("{err:#}"))),
+            },
+        })
+    })
+    .await?
+}
+
 /// What changed in a Git project skill: the changes not committed, what the
 /// remote changed since the commit the branch shares with it, and for a skill
 /// moved in, what its author changed since and how it differs from the
@@ -983,24 +1056,9 @@ pub async fn get_repo_skill_changes(
 ) -> Result<RepoSkillChangesDto, AppError> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let skill = store
-            .get_skill_by_id(&skill_id)
-            .map_err(AppError::db)?
-            .ok_or_else(|| AppError::not_found("Skill not found"))?;
-        if skill.source_type != repo_library::SOURCE_TYPE_REPO {
-            return Err(AppError::invalid_input("Not a Git project skill"));
-        }
-        let skill_dir = PathBuf::from(&skill.central_path);
-        if !skill_dir.is_dir() {
-            return Err(AppError::not_found("The skill's folder is not on disk"));
-        }
+        let (root, skill_dir) = repo_skill_dirs(&store, &skill_id)?;
         let library = central_repo::skills_dir();
-        let root = repo_library::enclosing_repo_root(&skill_dir, &library)
-            .ok_or_else(|| AppError::not_found("The skill is not in a Git project"))?;
-        let limits = repo_skill_diff::Limits {
-            max_files: MAX_DIFF_ENTRIES,
-            max_file_bytes: MAX_DIFF_FILE_BYTES as u64,
-        };
+        let limits = REPO_DIFF_LIMITS;
         let rel = root
             .strip_prefix(&library)
             .map(|rel| rel.to_string_lossy().replace('\\', "/"))

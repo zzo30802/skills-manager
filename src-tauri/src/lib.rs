@@ -1038,6 +1038,8 @@ pub fn run() {
             commands::skills::list_library_repos,
             commands::skills::get_skill_calls,
             commands::skills::get_repo_skill_changes,
+            commands::skills::get_skill_compare_versions,
+            commands::skills::get_skill_compare_at,
             commands::skills::list_library_repo_status,
             commands::skills::fetch_library_repos,
             commands::skills::forget_library_repo,

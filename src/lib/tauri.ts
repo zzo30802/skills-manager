@@ -424,6 +424,38 @@ export interface RepoSkillSource {
 export const getRepoSkillChanges = (skillId: string) =>
   invoke<RepoSkillChanges>("get_repo_skill_changes", { skillId });
 
+/** A commit that changed a skill on the other side of a comparison. */
+export interface SkillCompareVersion {
+  sha: string;
+  subject: string;
+  author: string;
+  /** Seconds since the epoch. */
+  time: number;
+  /** The version my copy started from: taken at, or last shared with the remote. */
+  start: boolean;
+}
+
+export interface SkillCompareVersions {
+  /** "author": a skill moved in, from the app's copy of the author's repository; "remote": the branch's upstream. */
+  side: "author" | "remote";
+  /** The author's repository, or the upstream (`origin/main`). */
+  label: string;
+  /** Newest first, at most 100, then the start version if older. */
+  versions: SkillCompareVersion[];
+  total: number;
+  /** The author's repository has not been fetched yet. */
+  not_fetched: boolean;
+  error: string | null;
+}
+
+/** The versions a Git project skill can be compared with; null when it has no other side. */
+export const getSkillCompareVersions = (skillId: string) =>
+  invoke<SkillCompareVersions | null>("get_skill_compare_versions", { skillId });
+
+/** The version `sha` of the other side → the skill's files on disk. */
+export const getSkillCompareAt = (skillId: string, sha: string) =>
+  invoke<RepoSkillDiffList & { missing: boolean }>("get_skill_compare_at", { skillId, sha });
+
 /** One clone's git status, without fetching: `behind` is as of the last fetch. */
 export interface LibraryRepoStatus {
   rel_path: string;

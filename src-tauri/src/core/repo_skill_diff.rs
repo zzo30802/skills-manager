@@ -283,7 +283,7 @@ fn read_remote(root: &Path, upstream: &str, sub: &str, limits: Limits) -> Result
 }
 
 /// The branch's upstream (`origin/main`), when it tracks one.
-fn upstream_of(root: &Path) -> Option<String> {
+pub(super) fn upstream_of(root: &Path) -> Option<String> {
     let out = git(
         root,
         &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
