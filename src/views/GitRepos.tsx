@@ -15,8 +15,6 @@ import type {
 import { cn } from "../utils";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SourceUpdates } from "../components/SourceUpdates";
-import { CommitDialog } from "../components/CommitDialog";
-import { SyncDialog } from "../components/SyncDialog";
 
 const smallButton = "app-button-secondary h-7 shrink-0 gap-1.5 px-2.5 py-0 text-[12px]";
 
@@ -54,8 +52,6 @@ export function GitRepos() {
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
-  const [committing, setCommitting] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState<{ repo: string; mode: "push" | "pull" } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -238,36 +234,6 @@ export function GitRepos() {
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {repo.branch ?? t("gitRepos.detached")}
                       </span>
-                      {status && status.uncommitted > 0 && (
-                        <button
-                          type="button"
-                          className={smallButton}
-                          disabled={busy !== null}
-                          onClick={() => setCommitting(repo.rel_path)}
-                        >
-                          {t("gitRepos.commit.open")}
-                        </button>
-                      )}
-                      {status && !repo.trial && (status.unpushed ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          className={smallButton}
-                          disabled={busy !== null}
-                          onClick={() => setSyncing({ repo: repo.rel_path, mode: "push" })}
-                        >
-                          {t("gitRepos.push.open")}
-                        </button>
-                      )}
-                      {status && (status.behind ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          className={smallButton}
-                          disabled={busy !== null}
-                          onClick={() => setSyncing({ repo: repo.rel_path, mode: "pull" })}
-                        >
-                          {t("gitRepos.pull.open")}
-                        </button>
-                      )}
                       <button
                         type="button"
                         aria-pressed={repo.trial}
@@ -475,27 +441,6 @@ export function GitRepos() {
           await confirm?.run();
         }}
       />
-      {syncing && (
-        <SyncDialog
-          repo={syncing.repo}
-          mode={syncing.mode}
-          onClose={() => setSyncing(null)}
-          onDone={() => {
-            setSyncing(null);
-            void run("synced", async () => undefined);
-          }}
-        />
-      )}
-      {committing && (
-        <CommitDialog
-          repo={committing}
-          onClose={() => setCommitting(null)}
-          onCommitted={() => {
-            setCommitting(null);
-            void run("committed", async () => undefined);
-          }}
-        />
-      )}
     </div>
   );
 }

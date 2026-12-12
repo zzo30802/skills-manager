@@ -33,19 +33,6 @@ vi.mock("react-i18next", () => {
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../context/AppContext", () => ({ useApp: () => app }));
 vi.mock("../lib/tauri", () => api);
-vi.mock("../components/SyncDialog", () => ({
-  SyncDialog: (props: { repo: string; mode: string }) => (
-    <div data-testid="sync-dialog">{`${props.mode}:${props.repo}`}</div>
-  ),
-}));
-vi.mock("../components/CommitDialog", () => ({
-  CommitDialog: (props: { repo: string; onCommitted: () => void }) => (
-    <div data-testid="commit-dialog">
-      {props.repo}
-      <button type="button" onClick={props.onCommitted}>committed</button>
-    </div>
-  ),
-}));
 
 const LIB = "/lib/skills";
 
@@ -288,40 +275,15 @@ describe("GitRepos", () => {
     expect(app.refreshRepoStatus).toHaveBeenCalledTimes(3);
   });
 
-  it("offers a commit only for a clone with changes not committed", async () => {
-    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("android-skills")]);
-    app.repoStatuses = [status({ uncommitted: 2 }), status({ rel_path: "android-skills" })];
+  it("shows changes, commits not pushed and new commits as status only: git is done in a terminal", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
+    app.repoStatuses = [status({ uncommitted: 2, unpushed: 1, behind: 3 })];
     await render();
-    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
-    expect(row("skills-ios")).toContain("gitRepos.commit.open");
-    expect(row("android-skills")).not.toContain("gitRepos.commit.open");
-
-    await click(buttonWith("gitRepos.commit.open"));
-    expect(container.querySelector("[data-testid=commit-dialog]")?.textContent).toContain("skills-ios");
-    await click(buttonWith("committed"));
-    expect(container.querySelector("[data-testid=commit-dialog]")).toBeNull();
-    expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
-  });
-
-  it("offers a push for commits not pushed, except in a trial clone, and a pull when behind", async () => {
-    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("demo", { trial: true }), repo("android-skills")]);
-    app.repoStatuses = [
-      status({ unpushed: 2 }),
-      status({ rel_path: "demo", unpushed: 1, behind: 3 }),
-      status({ rel_path: "android-skills" }),
-    ];
-    await render();
-    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
-    expect(row("skills-ios")).toContain("gitRepos.push.open");
-    expect(row("skills-ios")).not.toContain("gitRepos.pull.open");
-    expect(row("demo")).not.toContain("gitRepos.push.open");
-    expect(row("demo")).toContain("gitRepos.pull.open");
-    expect(row("android-skills")).not.toContain("gitRepos.push.open");
-
-    await click(buttonWith("gitRepos.push.open"));
-    expect(container.querySelector("[data-testid=sync-dialog]")?.textContent).toBe("push:skills-ios");
-    await click(buttonWith("gitRepos.pull.open"));
-    expect(container.querySelector("[data-testid=sync-dialog]")?.textContent).toBe("pull:demo");
+    const row = container.querySelector('[data-testid="repo:skills-ios"]')!;
+    expect(row.textContent).toContain('gitRepos.status.uncommitted{"count":2}');
+    expect(row.textContent).toContain('gitRepos.status.unpushed{"count":1}');
+    expect(row.textContent).toContain('gitRepos.status.behind{"count":3}');
+    expect(row.textContent).not.toMatch(/gitRepos\.(commit|push|pull)\./);
   });
 
   it("has no trial switch for a missing clone", async () => {
