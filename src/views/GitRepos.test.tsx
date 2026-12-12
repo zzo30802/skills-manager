@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   getSettings: vi.fn(),
   deleteManagedSkill: vi.fn(),
   updateLibraryRepo: vi.fn(),
+  removeLibraryRepo: vi.fn(),
 }));
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
@@ -357,6 +358,69 @@ describe("GitRepos", () => {
     await render();
     await click(buttonWith("gitRepos.update"));
     expect(toast.error).toHaveBeenCalledWith("untracked working tree files would be overwritten");
+  });
+
+  /** The buttons labelled exactly `label` ("gitRepos.remove", not "gitRepos.removeHidden"). */
+  const exactly = (label: string, within: ParentNode = container) =>
+    [...within.querySelectorAll("button")].filter((b) => b.textContent === label);
+
+  it("removes a clone after confirming how many skills go, with no warning when nothing is mine", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("gone", { missing: true })]);
+    app.repoStatuses = [status()];
+    app.managedSkills = [
+      { id: "a", central_path: `${LIB}/skills-ios/review` },
+      { id: "b", central_path: `${LIB}/skills-ios/group/deep` },
+      { id: "c", central_path: `${LIB}/other/review` },
+    ] as ManagedSkill[];
+    api.removeLibraryRepo.mockResolvedValue(2);
+    await render();
+    expect(exactly("gitRepos.remove", container.querySelector("[data-testid='repo:gone']")!)).toHaveLength(0);
+
+    await click(exactly("gitRepos.remove")[0]);
+    expect(api.removeLibraryRepo).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('gitRepos.removeConfirm{"count":2}');
+    expect(container.textContent).not.toContain("gitRepos.removeChanges");
+    expect(container.textContent).not.toContain("gitRepos.removeUnknown");
+
+    const buttons = exactly("gitRepos.remove");
+    await click(buttons[buttons.length - 1]);
+    expect(api.removeLibraryRepo).toHaveBeenCalledWith("skills-ios");
+    expect(toast.success).toHaveBeenCalledWith('gitRepos.removed{"repo":"skills-ios"}');
+    expect(app.refreshManagedSkills).toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ uncommitted: 2, unpushed: 1 }, ['removeUncommitted{\\"count\\":2}', "removeAnd", 'removeLocalCommits{\\"count\\":1}'], []],
+    [{ uncommitted: 3 }, ['removeUncommitted{\\"count\\":3}'], ["removeLocalCommits"]],
+    [{ unpushed: 4 }, ['removeLocalCommits{\\"count\\":4}'], ["removeUncommitted"]],
+    [{ has_remote: false, unpushed: null }, [], ["removeChanges"]],
+  ])("warns in red about my changes going to the Trash: %j", async (over, shown, hidden) => {
+    app.repoStatuses = [status(over)];
+    await render();
+    await click(exactly("gitRepos.remove")[0]);
+    const warning = container.querySelector(".text-danger")?.textContent ?? "";
+    for (const part of shown) expect(warning).toContain(part);
+    if (shown.length > 0) expect(warning).toContain("gitRepos.removeChanges");
+    else expect(warning).toBe("");
+    for (const part of hidden) expect(container.textContent).not.toContain(part);
+  });
+
+  it("warns that a clone whose status cannot be read may hold my changes", async () => {
+    app.repoStatuses = [status({ error: "not a git repository" })];
+    await render();
+    await click(exactly("gitRepos.remove")[0]);
+    expect(container.textContent).toContain("gitRepos.removeUnknown");
+  });
+
+  it("shows why a clone could not be removed", async () => {
+    app.repoStatuses = [status()];
+    api.removeLibraryRepo.mockRejectedValue({ kind: "io", message: "Cannot move it to the Trash" });
+    await render();
+    await click(exactly("gitRepos.remove")[0]);
+    const buttons = exactly("gitRepos.remove");
+    await click(buttons[buttons.length - 1]);
+    expect(toast.error).toHaveBeenCalledWith("Cannot move it to the Trash");
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("names the default branch and who uses a clone checked out elsewhere", async () => {

@@ -666,7 +666,16 @@
     "accountsHint": "Add your accounts in Settings to label each repo as yours or someone else's.",
     "update": "Update",
     "updated": "Updated {{repo}}",
-    "autoUpdated": "Updated automatically: {{repos}}"
+    "autoUpdated": "Updated automatically: {{repos}}",
+    "remove": "Remove",
+    "removeTitle": "Remove {{repo}}?",
+    "removeConfirm": "The folder goes to the Trash, and the records, presets, tags and deployments of its {{count}} skills are removed.",
+    "removeChanges": "It has changes of yours: {{changes}}. They go to the Trash with it.",
+    "removeUncommitted": "{{count}} uncommitted",
+    "removeLocalCommits": "{{count}} local commits",
+    "removeAnd": ", ",
+    "removeUnknown": "Its git status cannot be read, so it may have changes of yours.",
+    "removed": "Moved {{repo}} to the Trash"
   },
   "install": {
     "title": "Install Skills",

@@ -1301,6 +1301,18 @@ pub async fn update_library_repo(
         .await?
 }
 
+/// Remove a clone in the library: its folder goes to the Trash, its skills'
+/// records and links go. Returns how many records were cleared.
+#[tauri::command]
+pub async fn remove_library_repo(
+    rel_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<usize, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || repo_library::remove_repo(&store, &rel_path))
+        .await?
+}
+
 /// Forget a missing clone: its skills' records and links go with it.
 /// Returns how many records were cleared.
 #[tauri::command]

@@ -22,6 +22,7 @@ use super::skill_metadata;
 use super::skill_store::{SkillRecord, SkillStore};
 use super::sync_engine;
 use super::sync_metadata;
+use super::trash_bin;
 
 /// Source type of a skill that lives inside a clone in the library.
 pub const SOURCE_TYPE_REPO: &str = "repo";
@@ -1491,6 +1492,44 @@ pub fn forget_repo(store: &SkillStore, rel_path: &str) -> Result<usize, AppError
     if !records.is_empty() {
         sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
     }
+    Ok(records.len())
+}
+
+/// Remove a clone that is in the library: its folder goes to the Trash
+/// (uncommitted changes and local commits with it, so Finder's "Put Back"
+/// returns them), then the records of its skills (presets and tags with them)
+/// and the links that deployed them go, as with [`forget_repo`]. Refused for
+/// anything but a clone on disk; nothing changes when the Trash fails.
+/// Returns how many records were cleared.
+pub fn remove_repo(store: &SkillStore, rel_path: &str) -> Result<usize, AppError> {
+    let _lock = RepoLock::acquire_foreground("remove library repository").map_err(AppError::io)?;
+    if !list_repos()
+        .iter()
+        .any(|repo| repo.rel_path == rel_path && !repo.missing)
+    {
+        return Err(AppError::not_found(format!(
+            "No git repository {rel_path} in the library"
+        )));
+    }
+    let repo_root = central_repo::skills_dir().join(rel_path);
+    let records = records_under(store, &repo_root).map_err(AppError::db)?;
+    trash_bin::move_to_trash(&repo_root)?;
+    for record in &records {
+        let why = format!("its git repository {rel_path} was removed");
+        clear_skill_record_unlocked(store, record, why).map_err(AppError::db)?;
+    }
+    drop_known_repo(rel_path).map_err(AppError::io)?;
+    if !records.is_empty() {
+        sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
+    }
+    store.log_audit(
+        AuditDraft::new("remove")
+            .detail(format!(
+                "git repository {rel_path} moved to the Trash ({} skills)",
+                records.len()
+            ))
+            .ok(),
+    );
     Ok(records.len())
 }
 
@@ -3035,6 +3074,101 @@ mod tests {
         assert!(list_repos().is_empty());
         lib.relaunch();
         assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+    }
+
+    fn test_trash(lib: &Library) -> PathBuf {
+        let trash = lib.base.join("Trash");
+        fs::create_dir_all(&trash).unwrap();
+        trash_bin::use_test_trash(Some(trash.clone()));
+        trash
+    }
+
+    #[test]
+    fn removing_a_clone_sends_it_to_the_trash_and_clears_its_records_and_links() {
+        use std::os::unix::fs::symlink;
+        let mut lib = Library::new();
+        let trash = test_trash(&lib);
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+        let project_link = project_skills(&lib, "app").join("swiftui-review");
+        symlink(&skill, &project_link).unwrap();
+        // Changes of mine go to the Trash with it.
+        fs::write(skill.join("notes.md"), "mine\n").unwrap();
+        let other = clone_at("other", None);
+        write_skill(&other.join("keep"), "keep");
+        commit_all(&other, "add keep");
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+
+        assert_eq!(remove_repo(&lib.store, "skills-ios").unwrap(), 1);
+
+        assert!(!ios.exists());
+        assert_eq!(
+            fs::read_to_string(trash.join("skills-ios/swiftui-review/notes.md")).unwrap(),
+            "mine\n"
+        );
+        assert!(trash.join("skills-ios/.git").is_dir());
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+        assert!(
+            lib.store
+                .get_skill_ids_for_scenario("p1")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            fs::symlink_metadata(&project_link).is_err(),
+            "the link to it is gone"
+        );
+        let repos: Vec<String> = list_repos().into_iter().map(|r| r.rel_path).collect();
+        assert_eq!(repos, vec!["other"], "not listed, not even as missing");
+        assert!(lib.skill_at(&other.join("keep")).is_some());
+        lib.relaunch();
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_clone_on_disk_in_the_library_can_be_removed() {
+        let lib = Library::new();
+        let trash = test_trash(&lib);
+        let (ios, _skill, id) = recorded_repo_skill(&lib);
+        let outside = lib.base.join("outside");
+        fs::create_dir_all(outside.join(".git")).unwrap();
+
+        for rel in ["nope", "../outside", "skills-ios/swiftui-review", ""] {
+            let err = remove_repo(&lib.store, rel).unwrap_err();
+            assert_eq!(err.kind, crate::core::error::ErrorKind::NotFound, "{rel:?}");
+        }
+        fs::rename(&ios, lib.base.join("away")).unwrap();
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        let err = remove_repo(&lib.store, "skills-ios").unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::core::error::ErrorKind::NotFound,
+            "missing: forget it, {}",
+            err.message
+        );
+
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 0);
+        assert!(outside.join(".git").is_dir());
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_clone_the_trash_refuses_stays_with_its_records() {
+        let lib = Library::new();
+        trash_bin::use_test_trash(None);
+        let (ios, skill, id) = recorded_repo_skill(&lib);
+
+        assert!(remove_repo(&lib.store, "skills-ios").is_err());
+
+        assert!(skill.join("SKILL.md").is_file());
+        assert!(lib.store.get_skill_by_id(&id).unwrap().is_some());
+        assert_eq!(
+            list_repos()
+                .into_iter()
+                .map(|r| r.rel_path)
+                .collect::<Vec<_>>(),
+            vec!["skills-ios"]
+        );
+        assert!(ios.join(".git").is_dir());
     }
 
     #[test]

@@ -510,6 +510,10 @@ export const fetchLibraryRepos = (force: boolean) =>
 export const updateLibraryRepo = (relPath: string) =>
   invoke<void>("update_library_repo", { relPath });
 
+/** Move a clone in the library to the Trash and clear its skills; resolves to how many. */
+export const removeLibraryRepo = (relPath: string) =>
+  invoke<number>("remove_library_repo", { relPath });
+
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>
   invoke<number>("forget_library_repo", { relPath });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, GitBranch, Link2, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Link2, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { getErrorMessage } from "../lib/error";
 import * as api from "../lib/tauri";
@@ -9,6 +9,7 @@ import { isOffDefault, repoBadges, shortRemote, type RepoBadgeTone } from "../li
 import type {
   HiddenRepoSkill,
   LibraryRepo,
+  LibraryRepoStatus,
   SkillRef,
 } from "../lib/tauri";
 import { cn } from "../utils";
@@ -25,6 +26,7 @@ const isWithin = (path: string, root: string) =>
 interface PendingConfirm {
   title: string;
   message: string;
+  warning?: string;
   confirmLabel: string;
   run: () => Promise<void>;
 }
@@ -128,6 +130,32 @@ export function GitRepos() {
         run(`forget:${repo.rel_path}`, async () => {
           await api.forgetLibraryRepo(repo.rel_path);
           return t("gitRepos.forgotten", { repo: repo.rel_path });
+        }),
+    });
+  };
+
+  /** What of mine would go to the Trash with a clone, as far as its status says. */
+  const changesOf = (status: LibraryRepoStatus | undefined) => {
+    if (!status) return undefined;
+    if (status.error) return t("gitRepos.removeUnknown");
+    const changes = [
+      status.uncommitted > 0 && t("gitRepos.removeUncommitted", { count: status.uncommitted }),
+      (status.unpushed ?? 0) > 0 && t("gitRepos.removeLocalCommits", { count: status.unpushed }),
+    ].filter(Boolean);
+    return changes.length > 0 ? t("gitRepos.removeChanges", { changes: changes.join(t("gitRepos.removeAnd")) }) : undefined;
+  };
+
+  const askRemove = (repo: LibraryRepo, status: LibraryRepoStatus | undefined) => {
+    const count = managedSkills.filter((skill) => isWithin(skill.central_path, repo.root)).length;
+    setConfirm({
+      title: t("gitRepos.removeTitle", { repo: repo.rel_path }),
+      message: t("gitRepos.removeConfirm", { count }),
+      warning: changesOf(status),
+      confirmLabel: t("gitRepos.remove"),
+      run: () =>
+        run(`remove:${repo.rel_path}`, async () => {
+          await api.removeLibraryRepo(repo.rel_path);
+          return t("gitRepos.removed", { repo: repo.rel_path });
         }),
     });
   };
@@ -271,6 +299,19 @@ export function GitRepos() {
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {repo.branch ?? t("gitRepos.detached")}
                       </span>
+                      <button
+                        type="button"
+                        className={smallButton}
+                        disabled={busy !== null}
+                        onClick={() => askRemove(repo, status)}
+                      >
+                        {busy === `remove:${repo.rel_path}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" />
+                        )}
+                        {t("gitRepos.remove")}
+                      </button>
                     </>
                   )}
                 </div>
@@ -419,6 +460,7 @@ export function GitRepos() {
         open={confirm !== null}
         title={confirm?.title}
         message={confirm?.message ?? ""}
+        warning={confirm?.warning}
         confirmLabel={confirm?.confirmLabel}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {

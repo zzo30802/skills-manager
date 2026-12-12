@@ -22,7 +22,7 @@ use crate::core::project_scanner::ProjectSkillInfo;
 use crate::core::repo_lock::RepoLock;
 use crate::core::skill_store::{ProjectRecord, SkillRecord, SkillStore};
 use crate::core::{
-    central_repo, content_hash, repo_library, repo_status, sync_engine, sync_metadata,
+    central_repo, content_hash, repo_library, repo_status, sync_engine, sync_metadata, trash_bin,
 };
 
 /// Why a project skill cannot be added to any repository.
@@ -504,41 +504,6 @@ fn move_in(
     })
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Where tests send what would go to the Trash, so a run never fills the
-    /// user's real one.
-    static TEST_TRASH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Move `path` to the Trash, where Finder's "Put Back" returns it.
-fn move_to_trash(path: &Path) -> Result<(), AppError> {
-    #[cfg(test)]
-    {
-        let trash = TEST_TRASH
-            .with(|dir| dir.borrow().clone())
-            .ok_or_else(|| AppError::io("no test trash set"))?;
-        std::fs::rename(path, trash.join(path.file_name().unwrap_or_default()))?;
-        Ok(())
-    }
-    #[cfg(all(not(test), target_os = "macos"))]
-    {
-        trash::delete(path).map_err(|err| {
-            AppError::io(format!(
-                "Cannot move {} to the Trash: {err}",
-                path.display()
-            ))
-        })
-    }
-    #[cfg(all(not(test), not(target_os = "macos")))]
-    {
-        Err(AppError::invalid_input(format!(
-            "Cannot move {} to the Trash on this system",
-            path.display()
-        )))
-    }
-}
-
 /// Replace the project's own folder for `agent`, named like a Git repo skill,
 /// with a link to that skill. The folder goes to the Trash first, so nothing
 /// is lost if the user picked the wrong one. Returns the link.
@@ -580,7 +545,7 @@ pub fn replace_copy_with_link_internal(
         .join(sync_engine::target_dir_name(&central, &skill.name));
 
     crate::core::file_watcher::mute_self_writes(&original);
-    move_to_trash(&original)?;
+    trash_bin::move_to_trash(&original)?;
     #[cfg(unix)]
     let linked = std::os::unix::fs::symlink(&central, &link);
     #[cfg(not(unix))]
@@ -1168,7 +1133,7 @@ mod tests {
     fn with_trash(fx: &Fx) -> PathBuf {
         let trash = fx.tmp.path().join("Trash");
         fs::create_dir_all(&trash).unwrap();
-        TEST_TRASH.with(|dir| *dir.borrow_mut() = Some(trash.clone()));
+        trash_bin::use_test_trash(Some(trash.clone()));
         trash
     }
 

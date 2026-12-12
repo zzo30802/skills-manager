@@ -43,6 +43,7 @@ pub mod skillssh_api;
 pub mod sync_engine;
 pub mod sync_metadata;
 pub mod timing;
+pub mod trash_bin;
 pub mod tool_adapters;
 pub mod tool_service;
 pub mod well_known;

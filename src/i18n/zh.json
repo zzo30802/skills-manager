@@ -666,7 +666,16 @@
     "accountsHint": "到「设置」填你的账号，就会标出每个 repo 是我的还是别人的。",
     "update": "更新",
     "updated": "已更新 {{repo}}",
-    "autoUpdated": "已自动更新 {{repos}}"
+    "autoUpdated": "已自动更新 {{repos}}",
+    "remove": "移除",
+    "removeTitle": "移除 {{repo}}？",
+    "removeConfirm": "文件夹会丢到废纸篓，并移除 {{count}} 个 Skill 的记录、Preset、标签和部署。",
+    "removeChanges": "有你的修改：{{changes}}，会一起丢到废纸篓。",
+    "removeUncommitted": "未提交 {{count}}",
+    "removeLocalCommits": "本机 commit {{count}}",
+    "removeAnd": "、",
+    "removeUnknown": "读不到 git 状态，不确定有没有你的修改。",
+    "removed": "已把 {{repo}} 丢到废纸篓"
   },
   "install": {
     "title": "安装 Skills",
