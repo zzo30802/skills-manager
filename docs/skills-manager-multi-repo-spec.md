@@ -413,6 +413,12 @@ GitHub 上 skill 撞名很常見。各家做法：Vercel skills、openskills 覆
      - 改完後用真的 skillevol 實測：找到 13 個（12 個對、誤判 1 個 plan-with-class-diagram，仍是 rules 檔裡的範例），漏 5 個。
      - 漏的 5 個是 repo 本身的問題，不再改規則：skillevol-derive-script 寫成舊名字 `/skill-form-script`；skillevol-form-frontmatter、form-purpose、form-template-file、derive-script 只寫在 README 和 `specs/` 草稿的 mutation-selection.md（Rule 6），發佈的版本沒有寫。
    - 延後：Claude plugin 清單（`.claude-plugin/plugin.json`、`marketplace.json`）分組，遇到有清單的 repo 再做。
+   - 【已確認 2026-12-12】技能庫「依來源分組」時，Git Repo 的 skill 依 repo 裡的資料夾分層（我把 repo 裡的資料夾當分類用，例如 general-skills/skillevol/）：
+     - 每層資料夾一層，可以收合；資料夾在前、依名稱排序，skill 在後。
+     - 只有一個子資料夾、本身沒有 skill 的層合成一行，例如 conorluddy/ios-simulator-skill 顯示成 `ios-simulator-skill/skills`。
+     - repo 根目錄的標準資料夾（`skills/`、`.claude/skills/` 這類）不算一層。
+     - 父層裡只有它一個資料夾時預設展開；搜尋時全部展開。其他來源和「來源」選單維持只有一層。
+   - 【已確認 2026-12-12】每個 repo 和資料夾的標題列有開關，一次啟用或停用底下全部的 skill（只影響目前看的 Preset）。部分啟用時顯示半開；按下去先把沒啟用的啟用，全部已啟用時再按就全部停用。
 3. **試用畫面（只讀）**【已確認 2026-12-08】：Git Repo skill 的詳情加兩個差異分頁：
    - 「我的修改」：作者原版 ↔ 我的版本，等於 `git diff HEAD` 加上未追蹤的檔案（不含 .gitignore 的）。
    - 「作者更新」：作者原版 → 作者最新版，等於 `git diff HEAD...上游`，只看作者改了什麼，不混進我的修改；依上次 fetch 的結果，顯示上次 fetch 時間。
@@ -597,6 +603,7 @@ npm run test
 - [ ] clone 一個 skill 放在 `.agents/skills` 的真實 repo（例如 skillevol），技能庫只看得到 `.agents/skills` 的 skill、不重複，「Git Repo」頁列出略過的 SKILL.md；原有 skill 和專案連結都沒變。
 - [ ] 從技能庫新增時依「來源」選 skillevol 能整組「全選 Skill」；只勾 skillevol-loop 會提示它會呼叫但沒選的 skill，按「一起選」後部署，在專案裡實際跑 skillevol-loop 不缺 skill（偵測漏掉的要記下來）。
 - [ ] 只勾 skillevol-loop 時，「會呼叫但未選」列出 13 個，含 skillevol-form-subsop、skillevol-form-rule-file。
+- [ ] 技能庫開「依來源分組」，general-skills 底下看得到 skillevol 這層；標題列的開關可以一次啟用、停用整組，部分啟用時顯示半開。
 - [ ] 「安裝 Skill」→「Git 安裝」貼 skillevol 網址按「複製並預覽」，只列 23 個 skill，「略過：不在標準位置（1）」展開是 `specs/` 下的 skillevol-loop。
 - [ ] 別人的 repo 改了 skill，「我的修改」顯示的差異和 `git diff $(git merge-base HEAD @{u})` 一致（本機 commit 和未提交的都算）。
 - [ ] 搬進我的 repo 後，專案連結指向新位置、來源記錄正確，原試用 clone 沒被改動。
