@@ -741,7 +741,17 @@
       "confirm": "Import Selected",
       "empty": "No importable skills found",
       "skipped": "Skipped: outside standard folders ({{count}})",
-      "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are listed."
+      "skippedHint": "This repo has skills in standard folders (such as skills/ or .agents/skills), so only those are listed.",
+      "modeCopy": "Copy selected skills",
+      "modeClone": "Clone the whole repo",
+      "cloneTitle": "Clone into the library",
+      "cloneDescription": "Keeps its git history and shows up on the Git Repo page.",
+      "folderLabel": "Folder name",
+      "cloneList": "These skills will appear in the library",
+      "cloneListScoped": "Skills in this folder; the whole repo is cloned, so the library may show more",
+      "cloneDuplicates": "Already copied from this repo: {{names}}. The library will have two of each.",
+      "cloneConfirm": "Clone",
+      "cloned": "Cloned to Git Repo: {{folder}}"
     },
     "scan": {
       "title": "Scan Local Skills",

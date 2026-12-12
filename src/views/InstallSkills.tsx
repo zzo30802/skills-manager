@@ -36,6 +36,7 @@ import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
 import { GitPreviewSkipped } from "../components/GitPreviewSkipped";
 import { getErrorMessage, getErrorKind } from "../lib/error";
+import { getSkillSourceInfo, gitUrlSourceKey } from "../lib/skillSource";
 
 const MARKET_PAGE_SIZE = 24;
 const MARKET_SEARCH_STEP = 60;
@@ -70,6 +71,8 @@ export function InstallSkills() {
   const [gitPreviewRepoUrl, setGitPreviewRepoUrl] = useState<string | null>(null);
   const [gitSelections, setGitSelections] = useState<{ rel_path: string; name: string; description: string | null; selected: boolean }[]>([]);
   const [gitConfirmLoading, setGitConfirmLoading] = useState(false);
+  const [gitMode, setGitMode] = useState<"copy" | "clone">("copy");
+  const [cloneFolder, setCloneFolder] = useState("");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -473,6 +476,22 @@ export function InstallSkills() {
     });
   };
 
+  /** Show git's clone progress for `url` in the toast `toastId`. */
+  const followCloneProgress = (url: string, toastId: string | number) =>
+    listen<{ skill_id: string; phase: string; detail?: string | null }>(
+      "install-progress",
+      (event) => {
+        if (event.payload.skill_id !== url) return;
+        if (event.payload.phase === "cloning") {
+          const detail = event.payload.detail?.trim();
+          const msg = detail
+            ? `${t("install.toast.cloning")}\n${detail}`
+            : t("install.toast.cloning");
+          toast.loading(msg, { id: toastId });
+        }
+      }
+    );
+
   const handleGitPreview = async () => {
     if (!gitUrl.trim()) return;
     setGitLoading(true);
@@ -483,23 +502,13 @@ export function InstallSkills() {
     let unlisten: (() => void) | null = null;
 
     try {
-      unlisten = await listen<{ skill_id: string; phase: string; detail?: string }>(
-        "install-progress",
-        (event) => {
-          if (event.payload.skill_id !== url) return;
-          if (event.payload.phase === "cloning") {
-            const detail = event.payload.detail?.trim();
-            const msg = detail
-              ? `${t("install.toast.cloning")}\n${detail}`
-              : t("install.toast.cloning");
-            toast.loading(msg, { id: toastId });
-          }
-        }
-      );
+      unlisten = await followCloneProgress(url, toastId);
       const preview = await api.previewGitInstall(url);
       toast.dismiss(toastId);
       setGitPreview(preview);
       setGitPreviewRepoUrl(url);
+      setGitMode("copy");
+      setCloneFolder(preview.clone_folder ?? "");
       setGitSelections(preview.skills.map((s) => ({
         rel_path: s.rel_path,
         name: s.name,
@@ -528,6 +537,46 @@ export function InstallSkills() {
     setGitPreviewRepoUrl(null);
     setGitSelections([]);
   };
+
+  const handleGitClone = async () => {
+    if (!gitPreview) return;
+    const repoUrl = gitPreviewRepoUrl ?? gitUrl.trim();
+    const folder = cloneFolder.trim();
+    if (!repoUrl) return;
+    setGitConfirmLoading(true);
+    const toastId = toast.loading(t("install.toast.cloning"));
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await followCloneProgress(repoUrl, toastId);
+      const result = await api.cloneGitRepo(repoUrl, folder);
+      api.cancelGitPreview(gitPreview.temp_dir).catch(() => {});
+      setGitUrl("");
+      setGitPreview(null);
+      setGitPreviewRepoUrl(null);
+      setGitSelections([]);
+      toast.success(t("install.gitPreview.cloned", { folder: result.rel_path }), { id: toastId });
+      const results = await Promise.allSettled([refreshPresets(), refreshManagedSkills()]);
+      warnRejected(results, "post-clone refresh");
+    } catch (error: unknown) {
+      if (getErrorKind(error) === "cancelled") {
+        toast.info(t("install.toast.cancelled"), { id: toastId });
+      } else {
+        toast.error(getErrorMessage(error, t("common.error")), { id: toastId });
+      }
+    } finally {
+      setGitConfirmLoading(false);
+      unlisten?.();
+    }
+  };
+
+  const cloneDuplicates = useMemo(() => {
+    if (!gitPreviewRepoUrl) return [];
+    const key = gitUrlSourceKey(gitPreviewRepoUrl);
+    if (!key) return [];
+    return managedSkills
+      .filter((skill) => getSkillSourceInfo(skill).key === key)
+      .map((skill) => skill.name);
+  }, [gitPreviewRepoUrl, managedSkills]);
 
   const handleGitConfirm = async () => {
     if (!gitPreview) return;
@@ -1526,7 +1575,9 @@ export function InstallSkills() {
       )}
 
       {/* Git preview / selection dialog */}
-      {gitPreview && (
+      {gitPreview && (() => {
+        const cloning = gitMode === "clone";
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
             className="absolute inset-0 bg-black/70 backdrop-blur-sm"
@@ -1534,7 +1585,9 @@ export function InstallSkills() {
           />
           <div className="relative w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-[14px] font-semibold text-primary">{t("install.gitPreview.title")}</h2>
+              <h2 className="text-[14px] font-semibold text-primary">
+                {t(cloning ? "install.gitPreview.cloneTitle" : "install.gitPreview.title")}
+              </h2>
               <button
                 onClick={handleGitPreviewClose}
                 disabled={gitConfirmLoading}
@@ -1543,9 +1596,77 @@ export function InstallSkills() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mb-3 text-[13px] text-muted">{t("install.gitPreview.description")}</p>
+            {gitPreview.clone_folder !== null && (
+              <div className="mb-3 flex gap-1 rounded-lg border border-border-subtle p-1" role="radiogroup">
+                {(["copy", "clone"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={gitMode === mode}
+                    disabled={gitConfirmLoading}
+                    onClick={() => setGitMode(mode)}
+                    className={cn(
+                      "flex-1 rounded-md px-2 py-1 text-[13px] transition-colors",
+                      gitMode === mode
+                        ? "bg-accent-bg text-primary"
+                        : "text-muted hover:text-secondary"
+                    )}
+                  >
+                    {t(mode === "copy" ? "install.gitPreview.modeCopy" : "install.gitPreview.modeClone")}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="mb-3 text-[13px] text-muted">
+              {t(cloning ? "install.gitPreview.cloneDescription" : "install.gitPreview.description")}
+            </p>
             <GitPreviewSkipped skipped={gitPreview.skipped} />
 
+            {cloning ? (
+              <>
+                <label className="mb-1 block text-[13px] text-secondary" htmlFor="git-clone-folder">
+                  {t("install.gitPreview.folderLabel")}
+                </label>
+                <input
+                  id="git-clone-folder"
+                  type="text"
+                  value={cloneFolder}
+                  onChange={(e) => setCloneFolder(e.target.value)}
+                  disabled={gitConfirmLoading}
+                  className="app-input w-full bg-background py-1 text-[13px]"
+                />
+                <p className="mt-1 mb-3 break-all font-mono text-[12px] text-faint">
+                  {`${gitPreview.library_dir}/${cloneFolder.trim()}`}
+                </p>
+                {cloneDuplicates.length > 0 && (
+                  <p className="mb-3 text-[13px] text-amber-600 dark:text-amber-400">
+                    {t("install.gitPreview.cloneDuplicates", { names: cloneDuplicates.join(", ") })}
+                  </p>
+                )}
+                <p className="mb-2 text-[13px] text-secondary">
+                  {t(gitPreview.scoped ? "install.gitPreview.cloneListScoped" : "install.gitPreview.cloneList")}
+                </p>
+                {gitPreview.skills.length === 0 ? (
+                  <p className="py-6 text-center text-[13px] text-muted">{t("install.gitPreview.empty")}</p>
+                ) : (
+                  <ul className="max-h-64 space-y-2 overflow-y-auto scrollbar-hide pr-1">
+                    {gitPreview.skills.map((skill) => (
+                      <li
+                        key={skill.rel_path}
+                        className="rounded-lg border border-border-subtle bg-background px-3 py-2"
+                      >
+                        <p className="truncate text-[13px] text-primary">{skill.name}</p>
+                        {skill.description ? (
+                          <p className="mt-1 truncate text-[12px] text-muted">{skill.description}</p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+            <>
             {/* Select all / deselect all */}
             <div className="mb-2 flex gap-2">
               <button
@@ -1613,20 +1734,29 @@ export function InstallSkills() {
                 ))}
               </div>
             )}
+            </>
+            )}
 
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={handleGitPreviewClose}
-                disabled={gitConfirmLoading}
+                onClick={
+                  cloning && gitConfirmLoading
+                    ? () => handleCancelInstall(gitPreviewRepoUrl ?? gitUrl.trim())
+                    : handleGitPreviewClose
+                }
+                disabled={gitConfirmLoading && !cloning}
                 className="px-3 py-1.5 text-[13px] font-medium text-muted hover:text-secondary transition-colors"
               >
                 {t("common.cancel")}
               </button>
               <button
                 type="button"
-                onClick={handleGitConfirm}
-                disabled={gitConfirmLoading || gitSelections.every((s) => !s.selected)}
+                onClick={cloning ? handleGitClone : handleGitConfirm}
+                disabled={
+                  gitConfirmLoading ||
+                  (cloning ? !cloneFolder.trim() : gitSelections.every((s) => !s.selected))
+                }
                 className="app-button-primary"
               >
                 {gitConfirmLoading ? (
@@ -1634,12 +1764,13 @@ export function InstallSkills() {
                 ) : (
                   <DownloadCloud className="h-3.5 w-3.5" />
                 )}
-                {t("install.gitPreview.confirm")}
+                {t(cloning ? "install.gitPreview.cloneConfirm" : "install.gitPreview.confirm")}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

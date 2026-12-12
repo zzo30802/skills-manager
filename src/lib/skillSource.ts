@@ -159,6 +159,16 @@ const SOURCE_RESOLVERS: Record<string, (ctx: SourceContext) => SkillSourceInfo |
   repo: ({ skill }) => parseLocalRef(repoRootPath(skill)),
 };
 
+/**
+ * The source key of a repository URL as typed into Git install, so it can be
+ * matched against [`getSkillSourceInfo`] keys. A GitHub `/tree/<branch>/<path>`
+ * URL names the same repository as its base.
+ */
+export function gitUrlSourceKey(url: string): string | null {
+  const base = url.trim().replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+?)(?:\.git)?\/tree\/.*$/i, "$1");
+  return parseGitRef(base)?.key ?? null;
+}
+
 export function getSkillSourceInfo(skill: ManagedSkill): SkillSourceInfo {
   const ref = skill.source_ref?.trim() || "";
   const resolved = skill.source_ref_resolved?.trim() || "";

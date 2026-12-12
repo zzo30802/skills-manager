@@ -14,7 +14,7 @@ use crate::core::{
     error::AppError,
     file_manager, git_fetcher,
     install_cancel::InstallCancelRegistry,
-    installer, path_guard, repo_library,
+    installer, path_guard, repo_clone, repo_library,
     repo_lock::RepoLock,
     repo_skill_diff, scanner, scenario_service, skill_compare,
     skill_metadata::{self, is_valid_skill_dir},
@@ -396,6 +396,23 @@ pub struct GitPreviewResult {
     /// in them, relative to the scan root: not offered, listed so that leaving
     /// them out is never silent (§5.9).
     pub skipped: Vec<String>,
+    /// The folder a clone of the whole repository would get by default; `None`
+    /// when the source cannot be cloned (a website skill).
+    pub clone_folder: Option<String>,
+    /// The URL points into part of the repository, so `skills` lists only that
+    /// part: a clone takes all of it.
+    pub scoped: bool,
+    /// Where a clone goes: the library folder.
+    pub library_dir: String,
+}
+
+/// A repository cloned into the library.
+#[derive(Debug, serde::Serialize)]
+pub struct CloneRepoResult {
+    /// The clone's folder, relative to the library.
+    pub rel_path: String,
+    /// Skills the library found in it.
+    pub skills: usize,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -1915,35 +1932,11 @@ pub async fn preview_git_install(
                 if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AppError::cancelled("Installation cancelled by user"));
                 }
-                let (dirs, skipped) = git_skill_dirs(&downloaded.skill_dir);
-                if dirs.is_empty() {
+                let preview = git_preview_result(&downloaded.temp_dir, &downloaded.skill_dir, None);
+                if preview.skills.is_empty() {
                     return Err(AppError::not_found("Downloaded source contains no skills"));
                 }
-                let skills = dirs
-                    .iter()
-                    .map(|dir| {
-                        let meta = skill_metadata::parse_skill_md(dir);
-                        let rel_path = skill_rel_key(&downloaded.skill_dir, dir);
-                        let basename = dir
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| rel_path.clone());
-                        let name = meta
-                            .name
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or(basename);
-                        GitSkillPreview {
-                            rel_path,
-                            name,
-                            description: meta.description,
-                        }
-                    })
-                    .collect();
-                Ok(GitPreviewResult {
-                    temp_dir: downloaded.temp_dir.to_string_lossy().to_string(),
-                    skills,
-                    skipped,
-                })
+                Ok(preview)
             })();
             if result.is_err() {
                 well_known::cleanup_temp(&downloaded.temp_dir);
@@ -1987,34 +1980,7 @@ pub async fn preview_git_install(
 
         let build_preview = || -> Result<GitPreviewResult, AppError> {
             let skill_dir = resolve_skill_dir(&temp_dir, parsed.subpath.as_deref(), None)?;
-            let (dirs, skipped) = git_skill_dirs(&skill_dir);
-
-            let skills: Vec<GitSkillPreview> = dirs
-                .iter()
-                .map(|dir| {
-                    let meta = skill_metadata::parse_skill_md(dir);
-                    let rel_path = skill_rel_key(&skill_dir, dir);
-                    let basename = dir
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| rel_path.clone());
-                    let name = meta
-                        .name
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| basename.clone());
-                    GitSkillPreview {
-                        rel_path,
-                        name,
-                        description: meta.description,
-                    }
-                })
-                .collect();
-
-            Ok(GitPreviewResult {
-                temp_dir: temp_dir.to_string_lossy().to_string(),
-                skills,
-                skipped,
-            })
+            Ok(git_preview_result(&temp_dir, &skill_dir, Some(&parsed)))
         };
 
         build_preview().inspect_err(|_e| {
@@ -2022,6 +1988,45 @@ pub async fn preview_git_install(
         })
     })
     .await?
+}
+
+/// The skills offered from `skill_dir`, checked out in `temp_dir`. A git
+/// `source` can also be cloned whole; a website skill (`None`) cannot.
+fn git_preview_result(
+    temp_dir: &Path,
+    skill_dir: &Path,
+    source: Option<&git_fetcher::ParsedGitSource>,
+) -> GitPreviewResult {
+    let (dirs, skipped) = git_skill_dirs(skill_dir);
+    let skills = dirs
+        .iter()
+        .map(|dir| {
+            let meta = skill_metadata::parse_skill_md(dir);
+            let rel_path = skill_rel_key(skill_dir, dir);
+            let basename = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel_path.clone());
+            let name = meta
+                .name
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(basename);
+            GitSkillPreview {
+                rel_path,
+                name,
+                description: meta.description,
+            }
+        })
+        .collect();
+    GitPreviewResult {
+        temp_dir: temp_dir.to_string_lossy().to_string(),
+        skills,
+        skipped,
+        clone_folder: source.map(|source| repo_clone::default_folder(&source.clone_url)),
+        scoped: source
+            .is_some_and(|source| source.subpath.as_deref().is_some_and(|s| !s.is_empty())),
+        library_dir: central_repo::skills_dir().to_string_lossy().to_string(),
+    }
 }
 
 /// Install selected skills from a previously cloned temp directory.
@@ -2128,6 +2133,117 @@ pub async fn cancel_git_preview(temp_dir: String) -> Result<(), AppError> {
         Ok(())
     })
     .await?
+}
+
+/// Clone all of `repo_url` into the library folder `folder`, keeping its git
+/// history, and record its skills. Cancel it with `cancel_install(repo_url)`.
+#[tauri::command]
+pub async fn clone_git_repo(
+    repo_url: String,
+    folder: String,
+    store: State<'_, Arc<SkillStore>>,
+    cancel_registry: State<'_, Arc<InstallCancelRegistry>>,
+    app_handle: tauri::AppHandle,
+) -> Result<CloneRepoResult, AppError> {
+    let store = store.inner().clone();
+    let registry = cancel_registry.inner().clone();
+    let cancel = registry.register(&repo_url);
+    let _cancel_guard = CancelRegistrationGuard::new(registry.clone(), repo_url.clone());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Emitter;
+        let url = repo_url.clone();
+        let emit = move |detail: Option<&str>| {
+            app_handle
+                .emit(
+                    "install-progress",
+                    serde_json::json!({
+                        "skill_id": repo_url,
+                        "phase": "cloning",
+                        "detail": detail,
+                    }),
+                )
+                .ok();
+        };
+        emit(None);
+        clone_repo_internal(
+            &store,
+            &url,
+            &folder,
+            Some(&cancel),
+            Some(Box::new(move |msg: &str| emit(Some(msg)))),
+        )
+    })
+    .await?
+}
+
+/// [`clone_git_repo`] without the app: refuses a website skill and a folder
+/// name the library cannot take, clones on the branch the URL names (the rest
+/// of a `/tree/…` path is ignored: the whole repository is cloned), then scans
+/// the library so the clone's skills are recorded at once.
+pub fn clone_repo_internal(
+    store: &SkillStore,
+    repo_url: &str,
+    folder: &str,
+    cancel: Option<&Arc<AtomicBool>>,
+    on_progress: Option<git_fetcher::ProgressCallback>,
+) -> Result<CloneRepoResult, AppError> {
+    if well_known::is_site_ref(repo_url) {
+        return Err(AppError::invalid_input(
+            "A website skill has no repository to clone",
+        ));
+    }
+    if let Some(problem) = repo_clone::folder_problem(folder) {
+        return Err(AppError::invalid_input(problem));
+    }
+    let proxy_url = store.proxy_url();
+    let parsed = git_fetcher::parse_git_source_resolved(repo_url, proxy_url.as_deref());
+    clone_resolved_repo(
+        store,
+        &parsed.clone_url,
+        parsed.branch.as_deref(),
+        folder,
+        proxy_url.as_deref(),
+        cancel,
+        on_progress,
+    )
+}
+
+/// The clone itself, from a URL git can use as it is.
+fn clone_resolved_repo(
+    store: &SkillStore,
+    clone_url: &str,
+    branch: Option<&str>,
+    folder: &str,
+    proxy_url: Option<&str>,
+    cancel: Option<&Arc<AtomicBool>>,
+    on_progress: Option<git_fetcher::ProgressCallback>,
+) -> Result<CloneRepoResult, AppError> {
+    repo_clone::clone_into_library(clone_url, branch, folder, proxy_url, cancel, on_progress)
+        .map_err(AppError::classify_git_error)?;
+    store.log_audit(
+        AuditDraft::new("clone")
+            .detail(format!(
+                "git repository {folder} cloned from {}",
+                repo_library::strip_url_credentials(clone_url)
+            ))
+            .ok(),
+    );
+    repo_library::sync_repo_skills(store).map_err(AppError::db)?;
+    let root = central_repo::skills_dir().join(folder);
+    let skills = store
+        .get_all_skills()
+        .map_err(AppError::db)?
+        .iter()
+        .filter(|skill| {
+            skill.source_type == repo_library::SOURCE_TYPE_REPO
+                && Path::new(&skill.central_path).starts_with(&root)
+        })
+        .count();
+    Ok(CloneRepoResult {
+        rel_path: folder.to_string(),
+        skills,
+    })
 }
 
 #[tauri::command]
@@ -6355,5 +6471,161 @@ mod tests {
         );
         assert!(repo.store.get_skill_by_id(&record.id).unwrap().is_none());
         assert!(clone.join(".git").is_dir());
+    }
+
+    // ── Clone a whole repository from Git install ──
+
+    /// A bare repository with two skills under `skills/`, outside the library.
+    fn bare_remote_with_two_skills(tmp: &Path) -> PathBuf {
+        let work = tmp.join("work");
+        for name in ["review", "plan"] {
+            let dir = work.join("skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\n---\n")).unwrap();
+        }
+        git_in(&work, &["init", "-q", "-b", "main"]);
+        git_in(&work, &["add", "."]);
+        git_in(&work, &["commit", "-q", "-m", "skills"]);
+        let remote = tmp.join("remote.git");
+        git_in(tmp, &["clone", "-q", "--bare", "work", "remote.git"]);
+        remote
+    }
+
+    #[test]
+    fn a_cloned_repo_is_on_the_git_repo_page_with_its_skills_recorded() {
+        let repo = test_repo();
+        let remote = bare_remote_with_two_skills(repo._tmp.path());
+
+        let result = clone_resolved_repo(
+            &repo.store,
+            &file_url(&remote),
+            None,
+            "Tools",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(result.rel_path, "Tools");
+        assert_eq!(result.skills, 2);
+        let repos: Vec<String> = repo_library::list_repos()
+            .into_iter()
+            .map(|r| r.rel_path)
+            .collect();
+        assert_eq!(repos, vec!["Tools"]);
+        let mut names: Vec<String> = repo
+            .store
+            .get_all_skills()
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.source_type == repo_library::SOURCE_TYPE_REPO)
+            .map(|s| s.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["plan", "review"]);
+
+        let second = clone_resolved_repo(
+            &repo.store,
+            &file_url(&remote),
+            None,
+            "Tools-2",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(second.skills, 2, "only the skills of this clone");
+    }
+
+    #[test]
+    fn a_clone_into_a_taken_folder_is_refused_and_keeps_what_is_there() {
+        let repo = test_repo();
+        let remote = bare_remote_with_two_skills(repo._tmp.path());
+        write_skill_dir("Tools");
+
+        let err = clone_resolved_repo(
+            &repo.store,
+            &file_url(&remote),
+            None,
+            "Tools",
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(
+            err.message.contains("already has a folder named Tools"),
+            "{}",
+            err.message
+        );
+        assert!(central_repo::skills_dir().join("Tools/SKILL.md").is_file());
+        assert!(!central_repo::skills_dir().join("Tools/.git").exists());
+    }
+
+    #[test]
+    fn a_preview_offers_to_clone_a_git_repo_but_not_a_website_skill() {
+        let repo = test_repo();
+        let checkout = repo._tmp.path().join("checkout");
+        for name in ["review", "plan"] {
+            let dir = checkout.join("skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\n---\n")).unwrap();
+        }
+        let library = central_repo::skills_dir().to_string_lossy().to_string();
+
+        let whole = git_fetcher::parse_git_source("https://github.com/Dimillian/Skills");
+        let preview = git_preview_result(&checkout, &checkout, Some(&whole));
+        assert_eq!(preview.skills.len(), 2);
+        assert_eq!(preview.clone_folder.as_deref(), Some("Skills"));
+        assert!(!preview.scoped);
+        assert_eq!(preview.library_dir, library);
+
+        let part = git_fetcher::parse_git_source(
+            "https://github.com/Dimillian/Skills/tree/main/skills/plan",
+        );
+        assert_eq!(part.subpath.as_deref(), Some("skills/plan"));
+        let preview = git_preview_result(&checkout, &checkout.join("skills/plan"), Some(&part));
+        assert_eq!(preview.clone_folder.as_deref(), Some("Skills"));
+        assert!(preview.scoped, "the list holds only part of the repo");
+
+        let site = git_preview_result(&checkout, &checkout, None);
+        assert_eq!(site.skills.len(), 2);
+        assert_eq!(site.clone_folder, None);
+        assert!(!site.scoped);
+    }
+
+    #[test]
+    fn a_website_skill_or_a_bad_folder_name_is_refused_before_any_clone() {
+        let repo = test_repo();
+        let remote = bare_remote_with_two_skills(repo._tmp.path());
+
+        let site = clone_repo_internal(
+            &repo.store,
+            "https://skills.sh/site/example.com/review",
+            "review",
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(site.kind, crate::core::error::ErrorKind::InvalidInput);
+        assert!(site.message.contains("website"), "{}", site.message);
+        let bad = clone_repo_internal(
+            &repo.store,
+            &remote.to_string_lossy(),
+            ".hidden",
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            bad.kind,
+            crate::core::error::ErrorKind::InvalidInput,
+            "{}",
+            bad.message
+        );
+        assert_eq!(fs::read_dir(central_repo::skills_dir()).unwrap().count(), 0);
+        assert!(repo.store.get_all_skills().unwrap().is_empty());
     }
 }

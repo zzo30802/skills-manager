@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sourceCandidates } from "./skillSource";
+import { gitUrlSourceKey, sourceCandidates } from "./skillSource";
 import type { ManagedSkill } from "./tauri";
 
 const skill = (id: string, source_ref: string | null, source_type = "git"): ManagedSkill => ({
@@ -68,5 +68,20 @@ describe("sourceCandidates", () => {
 
   it("has nothing to offer for an empty list", () => {
     expect(sourceCandidates([])).toEqual([]);
+  });
+});
+
+describe("gitUrlSourceKey", () => {
+  it("names a repository the same way its copied skills are grouped", () => {
+    const key = "repo:github.com/dimillian/skills";
+    expect(gitUrlSourceKey("https://github.com/Dimillian/Skills")).toBe(key);
+    expect(gitUrlSourceKey("https://github.com/Dimillian/Skills.git")).toBe(key);
+    expect(gitUrlSourceKey("Dimillian/Skills")).toBe(key);
+    expect(gitUrlSourceKey("https://github.com/Dimillian/Skills/tree/main/skills/review")).toBe(key);
+    expect(gitUrlSourceKey("https://skills.sh/site/example.com/review")).not.toBe(key);
+  });
+
+  it("has no key for something that is not a repository", () => {
+    expect(gitUrlSourceKey("   ")).toBeNull();
   });
 });

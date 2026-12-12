@@ -44,7 +44,7 @@ pub fn read_state(store: &SkillStore) -> FetchState {
 
 /// Nothing may ask for input: there is no terminal to answer in, and a fetch
 /// the user did not start must not open a window.
-fn never_prompt(cmd: &mut Command) {
+pub(super) fn never_prompt(cmd: &mut Command) {
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         // Empty, not unset: unset falls back to `core.askPass` and SSH_ASKPASS.
         .env("GIT_ASKPASS", "")

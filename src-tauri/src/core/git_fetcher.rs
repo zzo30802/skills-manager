@@ -879,7 +879,7 @@ fn run_git_watched_at(
 /// The full-clone loop below is deliberately left inline rather than reshaped to
 /// call this: it has no end-to-end test coverage, so the safe move is to add a
 /// path beside it, not to rewrite it.
-fn run_git_watched(
+pub(super) fn run_git_watched(
     mut command: Command,
     cancel: Option<&Arc<AtomicBool>>,
     on_progress: &Option<ProgressCallback>,

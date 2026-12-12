@@ -741,7 +741,17 @@
       "confirm": "导入选中项",
       "empty": "未发现可导入的技能",
       "skipped": "略过：不在标准位置（{{count}}）",
-      "skippedHint": "这个 repo 的标准位置（例如 skills/、.agents/skills）有 skill，所以只列出那些。"
+      "skippedHint": "这个 repo 的标准位置（例如 skills/、.agents/skills）有 skill，所以只列出那些。",
+      "modeCopy": "复制选中的 skill",
+      "modeClone": "clone 整个 repo",
+      "cloneTitle": "Clone 到技能库",
+      "cloneDescription": "保留 git 记录，会出现在「Git Repo」页。",
+      "folderLabel": "文件夹名称",
+      "cloneList": "技能库会出现这些 skill",
+      "cloneListScoped": "这个文件夹里的 skill；会 clone 整个 repo，技能库可能出现更多",
+      "cloneDuplicates": "已经从这个 repo 复制过：{{names}}。技能库会各有两份。",
+      "cloneConfirm": "Clone",
+      "cloned": "已 clone 到 Git Repo：{{folder}}"
     },
     "scan": {
       "title": "扫描本地 Skills 并导入",

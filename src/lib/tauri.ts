@@ -522,6 +522,19 @@ export interface GitPreviewResult {
   skills: GitSkillPreview[];
   /** Skill folders left out because the repo has skills in its standard folders. */
   skipped: string[];
+  /** Default folder for a clone of the whole repo; null when it cannot be cloned. */
+  clone_folder: string | null;
+  /** The URL points into part of the repo, so `skills` lists only that part. */
+  scoped: boolean;
+  /** Where a clone goes: the library folder. */
+  library_dir: string;
+}
+
+export interface CloneRepoResult {
+  /** The clone's folder, relative to the library. */
+  rel_path: string;
+  /** Skills the library found in it. */
+  skills: number;
 }
 
 export interface SkillInstallItem {
@@ -537,6 +550,9 @@ export const confirmGitInstall = (repoUrl: string, tempDir: string, items: Skill
 
 export const cancelGitPreview = (tempDir: string) =>
   invoke<void>("cancel_git_preview", { tempDir });
+
+export const cloneGitRepo = (repoUrl: string, folder: string) =>
+  invoke<CloneRepoResult>("clone_git_repo", { repoUrl, folder });
 
 export const installFromSkillssh = (source: string, skillId: string) =>
   invoke<void>("install_from_skillssh", { source, skillId });
