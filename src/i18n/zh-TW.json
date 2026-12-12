@@ -422,6 +422,10 @@
       "repo": "Git Repo"
     },
     "groupBySource": "依來源分組",
+    "groupToggle": {
+      "enableAll": "全部啟用",
+      "disableAll": "全部停用"
+    },
     "sourcePicker": {
       "label": "來源",
       "clear": "清除來源篩選",

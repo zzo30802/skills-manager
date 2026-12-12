@@ -11,11 +11,17 @@ const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
   repoStatuses: [] as Partial<LibraryRepoStatus>[],
   sourceUpdates: [] as RepoSourceUpdates[],
+  viewedPreset: null as { id: string; name: string } | null,
 }));
 
 // Any call the page makes on load resolves to nothing. The calls a test looks
 // at are kept here.
-const tauri = vi.hoisted(() => ({ deleteManagedSkills: vi.fn() }));
+const tauri = vi.hoisted(() => ({
+  deleteManagedSkills: vi.fn(),
+  addSkillToPreset: vi.fn(),
+  removeSkillFromPreset: vi.fn(),
+  getPresetSkillOrder: vi.fn(),
+}));
 vi.mock("../lib/tauri", () =>
   new Proxy(tauri, {
     get: (target, key) =>
@@ -41,7 +47,7 @@ vi.mock("../context/AppContext", () => ({
       get: (target, key) => {
         if (key in target) return target[key as string];
         if (["presets", "tools", "projects"].includes(String(key))) return [];
-        if (["viewedPreset", "activePreset", "detailSkillId"].includes(String(key))) return null;
+        if (["activePreset", "detailSkillId"].includes(String(key))) return null;
         return vi.fn().mockResolvedValue(undefined);
       },
     }),
@@ -72,8 +78,10 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  tauri.deleteManagedSkills.mockReset();
+  for (const mock of Object.values(tauri)) mock.mockReset().mockResolvedValue(undefined);
+  tauri.getPresetSkillOrder.mockResolvedValue([]);
   view.grouped = false;
+  app.viewedPreset = null;
   app.managedSkills = [skill("edited"), skill("clean")];
   app.repoStatuses = [{ rel_path: "ios", changed_skill_ids: ["edited"] }];
   app.sourceUpdates = [];
@@ -304,6 +312,81 @@ describe("MySkills", () => {
     ]);
     expect(container.textContent).toContain("cli");
     expect(container.textContent).toContain("evals");
+  });
+
+  describe("the switch on a source header", () => {
+    const inSkillevol = (id: string, on: boolean): ManagedSkill => ({
+      ...skill(id),
+      central_path: `/lib/skills/general/skillevol/${id}`,
+      source_subpath: `skillevol/${id}`,
+      repo_folder: "skillevol",
+      preset_ids: on ? ["p1"] : [],
+    });
+    const switches = () =>
+      [...container.querySelectorAll<HTMLButtonElement>("[data-testid='source-header'] [role='switch']")];
+
+    beforeEach(() => {
+      view.mode = "list";
+      view.grouped = true;
+      app.repoStatuses = [];
+      app.viewedPreset = { id: "p1", name: "Work" };
+    });
+
+    it("shows a mix as half on, and turns on only the ones still off", async () => {
+      app.managedSkills = [inSkillevol("cli", true), inSkillevol("evals", false)];
+      await render();
+      expect(switches().map((s) => s.getAttribute("aria-checked"))).toEqual(["mixed"]);
+      await act(async () => switches()[0].click());
+      expect(tauri.addSkillToPreset.mock.calls).toEqual([["evals", "p1"]]);
+      expect(tauri.removeSkillFromPreset).not.toHaveBeenCalled();
+    });
+
+    it("turns every one off when all are on, from a folder header too", async () => {
+      app.managedSkills = [inSkillevol("cli", true), inSkillevol("evals", true)];
+      await render();
+      const general = container.querySelector<HTMLButtonElement>("[data-testid='source-header'] button")!;
+      await act(async () => general.click());
+      expect(switches().map((s) => s.getAttribute("aria-checked"))).toEqual(["true", "true"]);
+      await act(async () => switches()[1].click());
+      expect(tauri.removeSkillFromPreset.mock.calls).toEqual([["cli", "p1"], ["evals", "p1"]]);
+      expect(tauri.addSkillToPreset).not.toHaveBeenCalled();
+    });
+
+    it("on a folder header, covers only that folder's skills", async () => {
+      const inTools = { ...inSkillevol("lint", false), central_path: "/lib/skills/general/tools/lint", source_subpath: "tools/lint", repo_folder: "tools" };
+      app.managedSkills = [inSkillevol("cli", false), inSkillevol("evals", false), inTools];
+      await render();
+      const general = container.querySelector<HTMLButtonElement>("[data-testid='source-header'] button")!;
+      await act(async () => general.click());
+      const headers = [...container.querySelectorAll<HTMLElement>("[data-testid='source-header']")];
+      const skillevol = headers.find((el) => el.textContent?.startsWith("skillevol"))!;
+      await act(async () => skillevol.querySelector<HTMLButtonElement>("[role='switch']")!.click());
+      expect(tauri.addSkillToPreset.mock.calls).toEqual([["cli", "p1"], ["evals", "p1"]]);
+    });
+
+    it("leaves the multi-select toolbar turning the selection off when all of it is on", async () => {
+      view.grouped = false;
+      app.managedSkills = [inSkillevol("cli", true), inSkillevol("evals", true)];
+      await render();
+      const button = (text: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+      await act(async () => button("mySkills.selectMode")!.click());
+      await act(async () => button("mySkills.selectAll")!.click());
+      await act(async () => button("mySkills.batchDisable")!.click());
+      expect(tauri.removeSkillFromPreset.mock.calls).toEqual([["cli", "p1"], ["evals", "p1"]]);
+      expect(tauri.addSkillToPreset).not.toHaveBeenCalled();
+    });
+
+    it("is off when none are on, and absent without a preset", async () => {
+      app.managedSkills = [inSkillevol("cli", false), inSkillevol("evals", false)];
+      await render();
+      expect(switches().map((s) => s.getAttribute("aria-checked"))).toEqual(["false"]);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      app.viewedPreset = null;
+      await render();
+      expect(switches()).toHaveLength(0);
+    });
   });
 
   it("offers moving the selected Git repo skills that were not moved yet", async () => {

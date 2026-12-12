@@ -422,6 +422,10 @@
       "repo": "Git Repo"
     },
     "groupBySource": "Group by source",
+    "groupToggle": {
+      "enableAll": "Enable all",
+      "disableAll": "Disable all"
+    },
     "sourcePicker": {
       "label": "Source",
       "clear": "Clear source filter",

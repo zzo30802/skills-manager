@@ -218,6 +218,8 @@ export function MySkills() {
   const [moveIds, setMoveIds] = useState<string[] | null>(null);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
   const [batchToggling, setBatchToggling] = useState(false);
+  // The header whose switch is turning its skills on or off.
+  const [groupToggling, setGroupToggling] = useState<string | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
   const [updatingSkillId, setUpdatingSkillId] = useState<string | null>(null);
@@ -780,37 +782,59 @@ export function MySkills() {
     await refreshAllTags();
   };
 
-  const handleBatchTogglePreset = async () => {
-    if (!viewedPreset || batchToggling) return;
-    const enabling = anyDisabled;
+  // Turns skills on or off in the viewed preset one by one, then says how it
+  // went: the multi-select toolbar and the source headers both use it.
+  const setInViewedPreset = async (targets: ManagedSkill[], enabling: boolean) => {
+    if (!viewedPreset) return;
     let count = 0;
     let failed = 0;
+    for (const skill of targets) {
+      try {
+        if (enabling) {
+          await api.addSkillToPreset(skill.id, viewedPreset.id);
+        } else {
+          await api.removeSkillFromPreset(skill.id, viewedPreset.id);
+        }
+        count++;
+      } catch {
+        failed++;
+        // continue with remaining
+      }
+    }
+    if (count > 0) {
+      toast.success(enabling
+        ? t("mySkills.batchEnabled", { count })
+        : t("mySkills.batchDisabled", { count }));
+    }
+    if (failed > 0) {
+      toast.error(t("mySkills.batchToggleFailed", { count: failed }));
+    }
+    await Promise.all([refreshManagedSkills(), refreshPresets()]);
+  };
+
+  const handleBatchTogglePreset = async () => {
+    if (!viewedPreset || batchToggling) return;
     setBatchToggling(true);
     try {
-      for (const skill of togglableSelectedSkills) {
-        try {
-          if (enabling) {
-            await api.addSkillToPreset(skill.id, viewedPreset.id);
-          } else {
-            await api.removeSkillFromPreset(skill.id, viewedPreset.id);
-          }
-          count++;
-        } catch {
-          failed++;
-          // continue with remaining
-        }
-      }
-      if (count > 0) {
-        toast.success(enabling
-          ? t("mySkills.batchEnabled", { count })
-          : t("mySkills.batchDisabled", { count }));
-      }
-      if (failed > 0) {
-        toast.error(t("mySkills.batchToggleFailed", { count: failed }));
-      }
-      await Promise.all([refreshManagedSkills(), refreshPresets()]);
+      await setInViewedPreset(togglableSelectedSkills, anyDisabled);
     } finally {
       setBatchToggling(false);
+    }
+  };
+
+  // A header's switch: the ones still off are turned on, or, when all are on,
+  // all are turned off.
+  const handleToggleGroup = async (key: string, groupSkills: ManagedSkill[]) => {
+    if (!viewedPreset || groupToggling !== null || batchToggling) return;
+    const enabling = groupSkills.some((skill) => !skill.preset_ids.includes(viewedPreset.id));
+    setGroupToggling(key);
+    try {
+      await setInViewedPreset(
+        groupSkills.filter((skill) => skill.preset_ids.includes(viewedPreset.id) !== enabling),
+        enabling
+      );
+    } finally {
+      setGroupToggling(null);
     }
   };
 
@@ -1647,6 +1671,21 @@ export function MySkills() {
                   ) : (
                     <div className={layout}>{header}</div>
                   )}
+                  {viewedPreset && (() => {
+                    const on = row.skills.filter((skill) => skill.preset_ids.includes(viewedPreset.id)).length;
+                    const allOn = on === row.skills.length;
+                    return (
+                      <ToggleSwitch
+                        checked={allOn}
+                        mixed={on > 0 && !allOn}
+                        loading={groupToggling === row.key}
+                        disabled={(groupToggling !== null && groupToggling !== row.key) || batchToggling}
+                        onChange={() => void handleToggleGroup(row.key, row.skills)}
+                        title={allOn ? t("mySkills.groupToggle.disableAll") : t("mySkills.groupToggle.enableAll")}
+                        className="mr-1"
+                      />
+                    );
+                  })()}
                 </div>
               );
             }
