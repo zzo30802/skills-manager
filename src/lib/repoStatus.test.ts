@@ -7,7 +7,7 @@ const synced: LibraryRepoStatus = {
   upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
   unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
   missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
-  others: false,
+  others: false, can_update: false,
 };
 const keys = (over: Partial<LibraryRepoStatus>) => repoBadges({ ...synced, ...over }).map((b) => b.key);
 

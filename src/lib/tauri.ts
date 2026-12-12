@@ -488,14 +488,27 @@ export interface LibraryRepoStatus {
   used_globally: boolean;
   /** Someone else's: its remote names none of my accounts, so its commits stay local. */
   others: boolean;
+  /** The App can fast-forward it: behind, on a tracking branch, no commit or tracked change of its own. */
+  can_update: boolean;
 }
 
 export const listLibraryRepoStatus = () =>
   invoke<LibraryRepoStatus[]>("list_library_repo_status");
 
-/** Fetch the clones (without `force`, not again within ten minutes); resolves to whether any was tried. */
+export interface FetchReport {
+  /** A clone or an author's repository was fetched. */
+  tried: boolean;
+  /** Clones fast-forwarded after it, with automatic updates on. */
+  updated: string[];
+}
+
+/** Fetch the clones (without `force`, not again within ten minutes), then update them with automatic updates on. */
 export const fetchLibraryRepos = (force: boolean) =>
-  invoke<boolean>("fetch_library_repos", { force });
+  invoke<FetchReport>("fetch_library_repos", { force });
+
+/** Fast-forward a library clone to its upstream as of the last fetch. */
+export const updateLibraryRepo = (relPath: string) =>
+  invoke<void>("update_library_repo", { relPath });
 
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>

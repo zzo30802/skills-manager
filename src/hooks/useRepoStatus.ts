@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
+import i18n from "../i18n";
 import * as api from "../lib/tauri";
 import type { LibraryRepoStatus, RepoSourceUpdates, RepoSyncReport } from "../lib/tauri";
 
@@ -15,7 +17,9 @@ function recordsChanged(report: RepoSyncReport): boolean {
  * launch, scanned (and fetched when due) when the window gets focus, and
  * re-read by the caller after a file change. Fetching is only ever started by
  * those two events and the Refresh button, never by a status change: a fetch
- * writes inside `.git`, so a refresh that fetched could feed itself.
+ * writes inside `.git`, so a refresh that fetched could feed itself. With
+ * automatic updates on, a fetch also fast-forwards the clones that can be;
+ * the skills are then reloaded.
  */
 export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
   const [repoStatuses, setRepoStatuses] = useState<LibraryRepoStatus[]>([]);
@@ -48,14 +52,19 @@ export function useRepoStatus(onRecordsChanged: () => Promise<void>) {
       if (fetching.current) return;
       fetching.current = true;
       try {
-        if (await api.fetchLibraryRepos(force)) await refreshRepoStatus();
+        const report = await api.fetchLibraryRepos(force);
+        if (report.updated.length > 0) {
+          toast.success(i18n.t("gitRepos.autoUpdated", { repos: report.updated.join(", ") }));
+          await onRecordsChanged();
+        }
+        if (report.tried) await refreshRepoStatus();
       } catch (error) {
         console.error("Failed to fetch library repositories:", error);
       } finally {
         fetching.current = false;
       }
     },
-    [refreshRepoStatus]
+    [refreshRepoStatus, onRecordsChanged]
   );
 
   const readInBackground = useCallback(

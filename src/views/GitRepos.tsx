@@ -164,8 +164,10 @@ export function GitRepos() {
           onClick={() =>
             void run("refresh", async () => {
               await api.rescanLibraryRepos();
-              await api.fetchLibraryRepos(true);
-              return undefined;
+              const report = await api.fetchLibraryRepos(true);
+              return report.updated.length > 0
+                ? t("gitRepos.autoUpdated", { repos: report.updated.join(", ") })
+                : undefined;
             })
           }
         >
@@ -246,6 +248,26 @@ export function GitRepos() {
                             {t(`gitRepos.status.${badge.key}`, { count: badge.count, branch: badge.branch })}
                           </span>
                         ))}
+                      {status?.can_update && (
+                        <button
+                          type="button"
+                          className={smallButton}
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void run(`update:${repo.rel_path}`, async () => {
+                              await api.updateLibraryRepo(repo.rel_path);
+                              return t("gitRepos.updated", { repo: repo.rel_path });
+                            })
+                          }
+                        >
+                          {busy === `update:${repo.rel_path}` ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          {t("gitRepos.update")}
+                        </button>
+                      )}
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {repo.branch ?? t("gitRepos.detached")}
                       </span>

@@ -13,7 +13,7 @@ use crate::core::skill_store::SkillStore;
 
 const SETTING_INTERVAL: &str = "auto_update_check_interval";
 const SETTING_LAST_RUN: &str = "auto_update_last_run_at";
-const SETTING_APPLY: &str = "auto_update_apply";
+pub(crate) const SETTING_APPLY: &str = "auto_update_apply";
 const EVENT_AUTO_UPDATED: &str = "skills-auto-updated";
 
 /// Initial delay before the first scheduler tick. Gives the app a chance to
@@ -136,7 +136,7 @@ async fn run_round<R: Runtime>(_app: &AppHandle<R>, store: &Arc<SkillStore>) -> 
 
 /// Whether the user has opted in to applying updates automatically (vs. only
 /// checking and surfacing the badge).
-fn apply_enabled(store: &SkillStore) -> bool {
+pub(crate) fn apply_enabled(store: &SkillStore) -> bool {
     matches!(
         store.get_setting(SETTING_APPLY).ok().flatten().as_deref(),
         Some("on")

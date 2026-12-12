@@ -1042,6 +1042,7 @@ pub fn run() {
             commands::skills::get_skill_compare_at,
             commands::skills::list_library_repo_status,
             commands::skills::fetch_library_repos,
+            commands::skills::update_library_repo,
             commands::skills::forget_library_repo,
             commands::skills::relink_library_repo,
             commands::skills::list_hidden_repo_skills,

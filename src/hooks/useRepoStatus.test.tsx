@@ -2,7 +2,7 @@
 import { StrictMode, act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LibraryRepoStatus, RepoSourceUpdates } from "../lib/tauri";
+import type { FetchReport, LibraryRepoStatus, RepoSourceUpdates } from "../lib/tauri";
 import { useRepoStatus } from "./useRepoStatus";
 
 const api = vi.hoisted(() => ({
@@ -13,7 +13,13 @@ const api = vi.hoisted(() => ({
 }));
 const events = vi.hoisted(() => new Map<string, Set<() => void>>());
 
+const toast = vi.hoisted(() => ({ success: vi.fn() }));
+
 vi.mock("../lib/tauri", () => api);
+vi.mock("sonner", () => ({ toast }));
+vi.mock("../i18n", () => ({
+  default: { t: (key: string, values?: Record<string, unknown>) => `${key}${JSON.stringify(values)}` },
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((name: string, handler: () => void) => {
     const handlers = events.get(name) ?? new Set();
@@ -66,7 +72,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   api.listLibraryRepoStatus.mockResolvedValue([]);
   api.listSourceUpdates.mockResolvedValue([]);
-  api.fetchLibraryRepos.mockResolvedValue(false);
+  api.fetchLibraryRepos.mockResolvedValue({ tried: false, updated: [] });
   api.rescanLibraryRepos.mockResolvedValue(unchanged);
   onRecordsChanged.mockResolvedValue(undefined);
   container = document.createElement("div");
@@ -83,13 +89,13 @@ afterEach(async () => {
 
 describe("useRepoStatus", () => {
   it("shows the status at launch before one forced fetch is done, then what it found", async () => {
-    const fetch = deferred<boolean>();
+    const fetch = deferred<FetchReport>();
     api.fetchLibraryRepos.mockReturnValue(fetch.promise);
     api.listLibraryRepoStatus.mockResolvedValueOnce([status("before")]).mockResolvedValue([status("after")]);
     await render();
     expect(container.textContent).toBe("before");
     expect(api.fetchLibraryRepos.mock.calls).toEqual([[true]]);
-    await act(async () => fetch.resolve(true));
+    await act(async () => fetch.resolve({ tried: true, updated: [] }));
     expect(container.textContent).toBe("after");
   });
 
@@ -111,7 +117,7 @@ describe("useRepoStatus", () => {
   it("reads the status again when a fetch on focus tried something", async () => {
     await render();
     vi.clearAllMocks();
-    api.fetchLibraryRepos.mockResolvedValue(true);
+    api.fetchLibraryRepos.mockResolvedValue({ tried: true, updated: [] });
     await focus();
     expect(api.listLibraryRepoStatus).toHaveBeenCalledTimes(2);
   });
@@ -139,6 +145,25 @@ describe("useRepoStatus", () => {
     expect(api.rescanLibraryRepos).toHaveBeenCalledTimes(2);
   });
 
+  it("says which clones a fetch updated and reloads the skills", async () => {
+    await render();
+    vi.clearAllMocks();
+    api.fetchLibraryRepos.mockResolvedValue({ tried: true, updated: ["Tools", "ios"] });
+    await focus();
+    expect(toast.success).toHaveBeenCalledWith('gitRepos.autoUpdated{"repos":"Tools, ios"}');
+    expect(onRecordsChanged).toHaveBeenCalledTimes(1);
+    expect(api.listLibraryRepoStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing when a fetch updated nothing", async () => {
+    await render();
+    vi.clearAllMocks();
+    api.fetchLibraryRepos.mockResolvedValue({ tried: true, updated: [] });
+    await focus();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onRecordsChanged).not.toHaveBeenCalled();
+  });
+
   it("does not scan twice at once", async () => {
     await render();
     const scan = deferred<typeof unchanged>();
@@ -150,12 +175,12 @@ describe("useRepoStatus", () => {
   });
 
   it("does not fetch again while a background fetch runs, and does after it", async () => {
-    const fetch = deferred<boolean>();
+    const fetch = deferred<FetchReport>();
     api.fetchLibraryRepos.mockReturnValue(fetch.promise);
     await render();
     await focus();
     expect(api.fetchLibraryRepos).toHaveBeenCalledTimes(1);
-    await act(async () => fetch.resolve(false));
+    await act(async () => fetch.resolve({ tried: false, updated: [] }));
     await focus();
     expect(api.fetchLibraryRepos).toHaveBeenCalledTimes(2);
   });

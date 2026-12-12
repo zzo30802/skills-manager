@@ -60,7 +60,7 @@ beforeEach(() => {
   api.checkAllSkillUpdates.mockReturnValue(new Promise(() => {}));
   api.listLibraryRepoStatus.mockResolvedValue([]);
   api.listSourceUpdates.mockResolvedValue([]);
-  api.fetchLibraryRepos.mockResolvedValue(false);
+  api.fetchLibraryRepos.mockResolvedValue({ tried: false, updated: [] });
   api.rescanLibraryRepos.mockResolvedValue({});
   container = document.createElement("div");
   document.body.append(container);

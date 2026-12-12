@@ -663,7 +663,10 @@
     },
     "mine": "Mine",
     "others": "Someone else's",
-    "accountsHint": "Add your accounts in Settings to label each repo as yours or someone else's."
+    "accountsHint": "Add your accounts in Settings to label each repo as yours or someone else's.",
+    "update": "Update",
+    "updated": "Updated {{repo}}",
+    "autoUpdated": "Updated automatically: {{repos}}"
   },
   "install": {
     "title": "Install Skills",
@@ -910,7 +913,7 @@
       "interval24h": "Daily",
       "lastRun": "last checked {{time}}",
       "applyLabel": "Apply updates automatically",
-      "applyDesc": "When on, updates are pulled and applied automatically; when off, they are only flagged in the Library for manual update.",
+      "applyDesc": "When on, updates are pulled and applied automatically; when off, they are only flagged in the Library for manual update. Git Repo clones are only updated when you have not changed them, never overwritten.",
       "applyOff": "Off (notify only)",
       "applyOn": "On"
     },

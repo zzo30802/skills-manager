@@ -16,7 +16,7 @@ use crate::core::{
     install_cancel::InstallCancelRegistry,
     installer, path_guard, repo_clone, repo_library,
     repo_lock::RepoLock,
-    repo_skill_diff, scanner, scenario_service, skill_compare,
+    repo_skill_diff, repo_update, scanner, scenario_service, skill_compare,
     skill_metadata::{self, is_valid_skill_dir},
     skill_store::{SkillRecord, SkillStore, SkillTargetRecord},
     sync_engine, sync_metadata,
@@ -1273,21 +1273,32 @@ pub async fn list_library_repo_status(
 
 /// Fetch the clones in the library, then the authors' repositories of the
 /// skills moved out of them (after, so a new cache is seeded from a clone
-/// just fetched); `true` when any was tried. Without `force`, one tried in
+/// just fetched), and whether any was tried. Without `force`, one tried in
 /// the last ten minutes is not fetched again. A failed fetch is part of the
-/// status, not an error here.
+/// status, not an error here. With 「自動套用更新」 on, the clones that can
+/// be are then fast-forwarded.
 #[tauri::command]
 pub async fn fetch_library_repos(
     force: bool,
     store: State<'_, Arc<SkillStore>>,
-) -> Result<bool, AppError> {
+) -> Result<repo_update::FetchReport, AppError> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let clones = crate::core::repo_fetch::fetch_all(&store, force);
-        let sources = crate::core::source_tracking::fetch_sources(&store, force);
-        Ok(clones.map_err(AppError::io)? | sources.map_err(AppError::io)?)
+        repo_update::fetch_and_update(&store, force).map_err(AppError::io)
     })
     .await?
+}
+
+/// Fast-forward a library clone to its upstream as of the last fetch (the
+/// 「更新」 button of the Git Repo page).
+#[tauri::command]
+pub async fn update_library_repo(
+    rel_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || repo_update::update_repo(&store, &rel_path))
+        .await?
 }
 
 /// Forget a missing clone: its skills' records and links go with it.

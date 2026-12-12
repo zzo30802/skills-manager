@@ -27,6 +27,7 @@ pub mod repo_clone;
 pub mod repo_fetch;
 pub mod repo_library;
 pub mod repo_status;
+pub mod repo_update;
 pub mod repo_lock;
 pub mod repo_skill_diff;
 pub mod scanner;

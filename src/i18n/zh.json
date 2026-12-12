@@ -663,7 +663,10 @@
     },
     "mine": "我的",
     "others": "别人的",
-    "accountsHint": "到「设置」填你的账号，就会标出每个 repo 是我的还是别人的。"
+    "accountsHint": "到「设置」填你的账号，就会标出每个 repo 是我的还是别人的。",
+    "update": "更新",
+    "updated": "已更新 {{repo}}",
+    "autoUpdated": "已自动更新 {{repos}}"
   },
   "install": {
     "title": "安装 Skills",
@@ -910,7 +913,7 @@
       "interval24h": "每天",
       "lastRun": "上次检查 {{time}}",
       "applyLabel": "自动应用更新",
-      "applyDesc": "开启后自动拉取并覆盖本地内容；关闭则仅在技能库标记，需手动更新。",
+      "applyDesc": "开启后自动拉取并覆盖本地内容；关闭则仅在技能库标记，需手动更新。Git Repo 只在没有你的修改时更新，不会覆盖。",
       "applyOff": "关闭（仅提示）",
       "applyOn": "开启"
     },

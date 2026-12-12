@@ -10,6 +10,7 @@ use super::central_repo;
 use super::git_command::git_command;
 use super::repo_fetch;
 use super::repo_library;
+use super::repo_update;
 use super::skill_store::{SkillRecord, SkillStore};
 
 /// One clone's state. Several can hold at once; a clone is in sync only when
@@ -60,10 +61,17 @@ pub struct RepoStatus {
     /// user tries it out and does not push to it, so its commits stay local
     /// and `unpushed` is nothing to do.
     pub others: bool,
+    /// The App can fast-forward it to its upstream (see
+    /// [`repo_update::update_block`]).
+    pub can_update: bool,
     /// Paths with changes not committed, relative to the clone; an untracked
     /// folder ends in `/`.
     #[serde(skip)]
     changed_paths: Vec<String>,
+    /// How many of the uncommitted changes are to files git tracks: untracked
+    /// files are not among them.
+    #[serde(skip)]
+    pub(crate) tracked_changes: usize,
 }
 
 /// A git command for exactly the repository at `root`.
@@ -135,7 +143,11 @@ fn parse_porcelain(out: &[u8], status: &mut RepoStatus) {
             }
             continue;
         }
-        let path = match record.as_bytes().first() {
+        let kind = record.as_bytes().first().copied();
+        if matches!(kind, Some(b'1' | b'2' | b'u')) {
+            status.tracked_changes += 1;
+        }
+        let path = match kind {
             Some(b'1') => record_path(&record, 9),
             Some(b'?') => record_path(&record, 2),
             Some(b'2') => {
@@ -302,7 +314,10 @@ pub fn read_status(root: &Path, rel_path: &str) -> RepoStatus {
         ..Default::default()
     };
     match read_into(root, &mut status) {
-        Ok(()) => status,
+        Ok(()) => {
+            status.can_update = repo_update::update_block(&status).is_none();
+            status
+        }
         Err(err) => RepoStatus {
             rel_path: rel_path.to_string(),
             error: Some(format!("{err:#}")),
@@ -448,6 +463,8 @@ mod tests {
         let expected = RepoStatus {
             // a, b, the rename, new.txt and .gitignore.
             uncommitted: 5,
+            // a, b and the rename: git tracks those.
+            tracked_changes: 3,
             changed_paths: [
                 "a.txt",
                 "b.txt",

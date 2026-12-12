@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   forgetLibraryRepo: vi.fn(),
   getSettings: vi.fn(),
   deleteManagedSkill: vi.fn(),
+  updateLibraryRepo: vi.fn(),
 }));
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
@@ -28,7 +29,8 @@ vi.mock("react-i18next", () => {
   const t = (key: string, values?: Record<string, unknown>) => (values ? `${key}${JSON.stringify(values)}` : key);
   return { useTranslation: () => ({ t }) };
 });
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 vi.mock("../context/AppContext", () => ({ useApp: () => app }));
 vi.mock("../lib/tauri", () => api);
 
@@ -239,7 +241,7 @@ describe("GitRepos", () => {
     upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
     unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
     missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
-    others: false,
+    others: false, can_update: false,
     ...over,
   });
 
@@ -308,7 +310,7 @@ describe("GitRepos", () => {
 
   it("scans and fetches on Refresh", async () => {
     api.rescanLibraryRepos.mockResolvedValue({});
-    api.fetchLibraryRepos.mockResolvedValue(true);
+    api.fetchLibraryRepos.mockResolvedValue({ tried: true, updated: [] });
     await render();
     expect(app.refreshRepoStatus).toHaveBeenCalledTimes(1);
     expect(api.fetchLibraryRepos).not.toHaveBeenCalled();
@@ -316,6 +318,45 @@ describe("GitRepos", () => {
     expect(api.rescanLibraryRepos).toHaveBeenCalled();
     expect(api.fetchLibraryRepos).toHaveBeenCalledWith(true);
     expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says which clones Refresh updated automatically", async () => {
+    api.rescanLibraryRepos.mockResolvedValue({});
+    api.fetchLibraryRepos.mockResolvedValue({ tried: true, updated: ["skills-ios"] });
+    await render();
+    await click(buttonWith("gitRepos.refresh"));
+    expect(toast.success).toHaveBeenCalledWith('gitRepos.autoUpdated{"repos":"skills-ios"}');
+  });
+
+  it("updates a clone the App can fast-forward, and offers it for no other", async () => {
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("edited")]);
+    app.repoStatuses = [
+      status({ behind: 2, can_update: true }),
+      status({ rel_path: "edited", behind: 2, uncommitted: 1 }),
+    ];
+    api.updateLibraryRepo.mockResolvedValue(undefined);
+    await render();
+    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!;
+    expect(row("edited").textContent).not.toContain("gitRepos.update");
+
+    const update = [...row("skills-ios").querySelectorAll("button")].find(
+      (b) => b.textContent === "gitRepos.update"
+    )!;
+    await click(update);
+
+    expect(api.updateLibraryRepo).toHaveBeenCalledWith("skills-ios");
+    expect(toast.success).toHaveBeenCalledWith('gitRepos.updated{"repo":"skills-ios"}');
+    expect(app.refreshManagedSkills).toHaveBeenCalled();
+    expect(app.refreshRepoStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows git's words when an update is refused", async () => {
+    app.repoStatuses = [status({ behind: 1, can_update: true })];
+    api.updateLibraryRepo.mockRejectedValue({ kind: "git", message: "untracked working tree files would be overwritten" });
+    await render();
+    await click(buttonWith("gitRepos.update"));
+    expect(toast.error).toHaveBeenCalledWith("untracked working tree files would be overwritten");
   });
 
   it("names the default branch and who uses a clone checked out elsewhere", async () => {
