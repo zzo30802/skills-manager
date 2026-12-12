@@ -1045,8 +1045,6 @@ pub fn run() {
             commands::skills::forget_library_repo,
             commands::skills::relink_library_repo,
             commands::skills::list_hidden_repo_skills,
-            commands::skills::list_ignored_repo_skills,
-            commands::skills::unignore_repo_skill,
             commands::skills::install_local,
             commands::skills::install_git,
             commands::skills::preview_git_install,

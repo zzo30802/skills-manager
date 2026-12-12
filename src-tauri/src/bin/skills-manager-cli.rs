@@ -2152,11 +2152,11 @@ fn run_remove(
     if references.is_empty() {
         bail!("no skill ref provided");
     }
-    let mut ids = Vec::new();
+    let mut skills = Vec::new();
     let mut failed = Vec::new();
     for r in references {
         match resolve_skill(store, r) {
-            Ok(skill) => ids.push(skill.id),
+            Ok(skill) => skills.push(skill),
             Err(e) => failed.push(format!("{r}: {e}")),
         }
     }
@@ -2167,13 +2167,23 @@ fn run_remove(
         bail!("could not resolve every skill: {}", failed.join("; "));
     }
     if dry_run {
+        // The skills the delete would leave alone are listed as it lists them.
+        let refused: Vec<String> = skills
+            .iter()
+            .filter_map(|skill| {
+                cmd::delete_refusal(skill)
+                    .err()
+                    .map(|reason| format!("{}: {reason}", skill.id))
+            })
+            .collect();
         return Ok(RemoveReport {
             ok: true,
-            deleted: ids.len(),
-            failed,
+            deleted: skills.len() - refused.len(),
+            failed: refused,
             dry_run: true,
         });
     }
+    let ids: Vec<String> = skills.into_iter().map(|skill| skill.id).collect();
     if !yes {
         bail!("refusing to delete {} skill(s) without --yes", ids.len());
     }
@@ -4996,6 +5006,30 @@ mod project_tests {
         let report = undeploy_from_project(&fx.store, &repo, &["demo".into()], None, &[], true, false).unwrap();
         assert_eq!(report.targets[0].result, "removed");
         assert!(!copy.exists());
+    }
+
+    /// A remove dry run lists the skills the delete would leave alone, as the
+    /// real run does; it used to count every resolved skill as deleted.
+    #[test]
+    fn a_remove_dry_run_reports_the_refusals_of_the_real_run() {
+        let fx = fixture();
+        // The fixture's skill is recorded outside the library folder, which
+        // the delete refuses to touch.
+        let refs = vec!["skill-demo".to_string()];
+        let preview = run_remove(&fx.store, &refs, false, true).unwrap();
+        let real = run_remove(&fx.store, &refs, true, false).unwrap();
+        assert_eq!(real.deleted, 0);
+        assert_eq!(real.failed.len(), 1);
+        assert!(
+            real.failed[0].contains("outside the library"),
+            "{:?}",
+            real.failed
+        );
+        assert_eq!(
+            (preview.deleted, &preview.failed),
+            (real.deleted, &real.failed)
+        );
+        assert!(fx.store.get_skill_by_id("skill-demo").unwrap().is_some());
     }
 
     /// The dry run of an import that would overwrite a differing library copy

@@ -515,14 +515,13 @@ mod tests {
     fn a_skill_left_in_a_clone_does_not_block_the_rebuild_from_the_database() {
         let (_lock, _tmp, store, skill_dir) = library_with_empty_metadata();
         store.insert_skill(&skill_at("s", &skill_dir)).unwrap();
-        // Removed from the app, still in the user's clone: the repo scan owns
-        // it, so it is not a skill the database lost.
+        // In the user's clone but not recorded yet: the repo scan owns it, so
+        // it is not a skill the database lost.
         let clone = central_repo::skills_dir().join("skills-ios");
         std::fs::create_dir_all(clone.join(".git")).unwrap();
         let kept = clone.join("kept");
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("SKILL.md"), "---\nname: kept\n---\n").unwrap();
-        repo_library::ignore_skill_dir_unlocked(&kept).unwrap();
 
         reindex_or_rebuild_metadata(&store).unwrap();
         assert!(store.get_skill_by_id("s").unwrap().is_some());

@@ -1311,31 +1311,6 @@ pub async fn relink_library_repo(
 
 /// Look for skills that appeared in, or changed inside, the clones in the
 /// library, and record them.
-/// Git project skills removed from the app, whose folders stay in their
-/// clones.
-#[tauri::command]
-pub async fn list_ignored_repo_skills() -> Result<Vec<repo_library::IgnoredRepoSkill>, AppError> {
-    tauri::async_runtime::spawn_blocking(|| Ok(repo_library::list_ignored())).await?
-}
-
-/// Record a removed Git project skill again.
-#[tauri::command]
-pub async fn unignore_repo_skill(
-    path: String,
-    store: State<'_, Arc<SkillStore>>,
-) -> Result<repo_library::RepoSyncReport, AppError> {
-    let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let (removed, report) =
-            repo_library::unignore_and_rescan(&store, &path).map_err(AppError::db)?;
-        if !removed {
-            return Err(AppError::not_found(format!("'{path}' is not ignored")));
-        }
-        Ok(report)
-    })
-    .await?
-}
-
 #[tauri::command]
 pub async fn rescan_library_repos(
     store: State<'_, Arc<SkillStore>>,
@@ -1348,6 +1323,9 @@ pub async fn rescan_library_repos(
 }
 
 const SKILL_NOT_FOUND: &str = "Skill not found";
+/// Why a Git project skill is not deleted: its folder is in the user's clone.
+pub const REPO_SKILL_IN_CLONE: &str =
+    "This skill is in a Git repository: delete its folder there, and the app follows";
 
 #[tauri::command]
 pub async fn delete_managed_skill(
@@ -1380,6 +1358,25 @@ pub async fn delete_managed_skills(
         .await?
 }
 
+/// Why `delete_managed_skills_by_ids` would leave this skill alone, if it
+/// would: a preview (the CLI's dry run) refuses exactly what the delete does.
+pub fn delete_refusal(skill: &SkillRecord) -> Result<(), AppError> {
+    let dir = library_dir(&skill.central_path)?;
+    if skill.source_type == repo_library::SOURCE_TYPE_REPO {
+        // A Git project skill's folder is the user's, in their clone, and the
+        // app never deletes it; while it is there the next scan would record
+        // it again, so it is deleted in the repository. Only the record of
+        // one whose folder is gone (off the checked-out branch, or deleted)
+        // is removed, with its deployments.
+        if dir.is_dir() {
+            return Err(AppError::invalid_input(REPO_SKILL_IN_CLONE));
+        }
+        Ok(())
+    } else {
+        repo_library::ensure_path_not_in_repo(&dir, "delete")
+    }
+}
+
 pub fn delete_managed_skills_by_ids(
     store: &SkillStore,
     skill_ids: &[String],
@@ -1401,19 +1398,8 @@ pub fn delete_managed_skills_by_ids(
                 continue;
             };
 
-            // A Git project skill's folder is the user's, in their clone: drop
-            // its deployments and the record, keep every file, and keep the
-            // next scan from recording it again.
-            let unrecord_only = skill.source_type == repo_library::SOURCE_TYPE_REPO;
-
             // Checked before anything is removed, deployments included.
-            if let Err(error) = library_dir(&skill.central_path).and_then(|dir| {
-                if unrecord_only {
-                    Ok(())
-                } else {
-                    repo_library::ensure_path_not_in_repo(&dir, "delete")
-                }
-            }) {
+            if let Err(error) = delete_refusal(&skill) {
                 store.log_audit(
                     AuditDraft::new("remove")
                         .skill(skill_id.clone(), skill.name.clone())
@@ -1432,23 +1418,18 @@ pub fn delete_managed_skills_by_ids(
                 );
             }
 
+            // A Git project skill got here only with its folder gone: just
+            // its record goes.
+            let unrecord_only = skill.source_type == repo_library::SOURCE_TYPE_REPO;
             let central = PathBuf::from(&skill.central_path);
-            if unrecord_only {
-                // Before the record goes: if this fails, the skill is still
-                // recorded and nothing was lost. A missing folder is not
-                // ignored: clearing a skill that was deleted in the clone
-                // must not hide it should it ever be checked out again.
-                if central.is_dir() {
-                    repo_library::ignore_skill_dir_unlocked(&central)?;
-                }
-            } else if central.exists() {
+            if !unrecord_only && central.exists() {
                 std::fs::remove_dir_all(&central).ok();
             }
 
             store.delete_skill(skill_id)?;
             let draft = AuditDraft::new("remove").skill(skill_id.clone(), skill.name.clone());
             let draft = if unrecord_only {
-                draft.detail("record only; files kept in the git repository")
+                draft.detail("record only; its folder is gone from the git repository")
             } else {
                 draft
             };
@@ -6301,7 +6282,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_repo_skill_drops_record_and_deployment_but_keeps_every_file() {
+    fn a_repo_skill_is_deleted_in_its_repository_and_only_a_gone_one_loses_its_record() {
         let repo = test_repo();
         let (clone, dir, record) = skill_in_clone(&repo, repo_library::SOURCE_TYPE_REPO);
         sync_metadata::write_all_from_db_unlocked(&repo.store).unwrap();
@@ -6325,46 +6306,28 @@ mod tests {
             })
             .unwrap();
 
+        // Its folder is in the clone: nothing changes, and the reason says
+        // where to delete it.
+        let result =
+            delete_managed_skills_by_ids(&repo.store, std::slice::from_ref(&record.id)).unwrap();
+        assert_eq!(result.deleted, 0);
+        assert_eq!(result.failed, vec![record.id.clone()]);
+        assert_eq!(result.errors, vec![REPO_SKILL_IN_CLONE.to_string()]);
+        assert_untouched(&clone, &dir);
+        assert!(link.symlink_metadata().is_ok(), "still deployed");
+        assert!(repo.store.get_skill_by_id(&record.id).unwrap().is_some());
+
+        // Deleted in the repository: the record and its deployment go.
+        fs::remove_dir_all(&dir).unwrap();
         let result =
             delete_managed_skills_by_ids(&repo.store, std::slice::from_ref(&record.id)).unwrap();
         assert_eq!(result.deleted, 1);
         assert!(result.failed.is_empty());
-
-        assert_untouched(&clone, &dir);
         assert!(
             link.symlink_metadata().is_err(),
             "the deployment link is gone"
         );
         assert!(repo.store.get_skill_by_id(&record.id).unwrap().is_none());
-        assert_eq!(
-            repo_library::list_ignored(),
-            vec![repo_library::IgnoredRepoSkill {
-                path: "skills-ios/swiftui-review".to_string(),
-                exists: true,
-            }]
-        );
-
-        // Neither a rescan nor the next launch records it again.
-        repo_library::sync_repo_skills_unlocked(&repo.store).unwrap();
-        sync_metadata::reindex_from_metadata_unlocked(&repo.store).unwrap();
-        repo_library::sync_repo_skills_unlocked(&repo.store).unwrap();
-        assert!(repo
-            .store
-            .get_skill_by_central_path(&dir.to_string_lossy())
-            .unwrap()
-            .is_none());
-
-        // Un-ignoring brings it back at once.
-        let (removed, report) =
-            repo_library::unignore_and_rescan(&repo.store, "skills-ios/swiftui-review").unwrap();
-        assert!(removed);
-        assert_eq!(report.added, 1);
-        assert!(repo_library::list_ignored().is_empty());
-        let back = repo
-            .store
-            .get_skill_by_central_path(&dir.to_string_lossy())
-            .unwrap()
-            .unwrap();
-        assert_eq!(back.source_type, repo_library::SOURCE_TYPE_REPO);
+        assert!(clone.join(".git").is_dir());
     }
 }

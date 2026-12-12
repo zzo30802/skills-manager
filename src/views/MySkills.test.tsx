@@ -13,9 +13,18 @@ const app = vi.hoisted(() => ({
   sourceUpdates: [] as RepoSourceUpdates[],
 }));
 
-// Any call the page makes on load resolves to nothing.
+// Any call the page makes on load resolves to nothing. The calls a test looks
+// at are kept here.
+const tauri = vi.hoisted(() => ({ deleteManagedSkills: vi.fn() }));
 vi.mock("../lib/tauri", () =>
-  new Proxy({}, { get: (_, key) => (key === "then" ? undefined : vi.fn().mockResolvedValue(null)) })
+  new Proxy(tauri, {
+    get: (target, key) =>
+      key === "then"
+        ? undefined
+        : key in target
+          ? target[key as keyof typeof target]
+          : vi.fn().mockResolvedValue(null),
+  })
 );
 vi.mock("../hooks/useSkillViewMode", () => ({
   useSkillViewMode: () => [view.mode, vi.fn(), false, vi.fn()],
@@ -63,6 +72,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  tauri.deleteManagedSkills.mockReset();
   app.managedSkills = [skill("edited"), skill("clean")];
   app.repoStatuses = [{ rel_path: "ios", changed_skill_ids: ["edited"] }];
   app.sourceUpdates = [];
@@ -168,16 +178,17 @@ describe("MySkills", () => {
     expect(container.textContent).toContain("mySkills.moveToRepo.movedBadge");
     expect(container.textContent).not.toContain("mySkills.repo.sameName");
 
+    // The moved copy has nothing left to offer: no second move, and a Git
+    // repo skill is deleted in its clone.
     const menus = [...container.querySelectorAll<HTMLButtonElement>("button[aria-label='mySkills.moreActions']")];
-    expect(menus).toHaveLength(2);
-    const items = async (menu: HTMLButtonElement) => {
-      await act(async () => menu.click());
-      const found = [...document.body.querySelectorAll("button")].map((b) => b.textContent);
-      await act(async () => menu.click());
-      return found;
-    };
-    expect(await items(menus[0])).not.toContain("mySkills.moveToRepo.action");
-    expect(await items(menus[1])).toContain("mySkills.moveToRepo.action");
+    expect(menus).toHaveLength(1);
+    let card: HTMLElement | null = menus[0];
+    while (card && !card.classList.contains("app-panel")) card = card.parentElement;
+    expect(card?.textContent).not.toContain("mySkills.moveToRepo.movedBadge");
+    await act(async () => menus[0].click());
+    expect([...document.body.querySelectorAll("button")].map((b) => b.textContent)).toContain(
+      "mySkills.moveToRepo.action"
+    );
   });
 
   it("still marks two skills of one name that were not moved", async () => {
@@ -189,6 +200,80 @@ describe("MySkills", () => {
     app.repoStatuses = [];
     await render();
     expect(container.textContent).toContain("mySkills.repo.sameName");
+  });
+
+  it("offers no delete for a Git repo skill in its clone, only clearing one whose clone is gone", async () => {
+    view.mode = "grid";
+    app.managedSkills = [
+      skill("kept"),
+      { ...skill("gone"), status: "repo_missing" },
+      { ...skill("own"), source_type: "local", central_path: "/lib/skills/own" },
+    ];
+    app.repoStatuses = [];
+    await render();
+    const menu = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".app-panel")]
+        .find((el) => el.textContent?.includes(name))!
+        .querySelector<HTMLButtonElement>("button[aria-label='mySkills.moreActions']")!;
+    const items = async (name: string) => {
+      await act(async () => menu(name).click());
+      const found = [...document.body.querySelectorAll("button")].map((b) => b.textContent);
+      await act(async () => menu(name).click());
+      return found;
+    };
+    const kept = await items("kept");
+    expect(kept).not.toContain("common.delete");
+    expect(kept).not.toContain("mySkills.repo.removeRecord");
+    expect(await items("gone")).toContain("mySkills.repo.removeRecord");
+    expect(await items("own")).toContain("common.delete");
+  });
+
+  it("leaves Git repo skills in their clone out of a batch delete, and says so", async () => {
+    view.mode = "grid";
+    app.managedSkills = [
+      skill("kept"),
+      { ...skill("own"), source_type: "local", central_path: "/lib/skills/own" },
+    ];
+    app.repoStatuses = [];
+    await render();
+    const selectMode = [...container.querySelectorAll("button")].find((b) => b.textContent === "mySkills.selectMode")!;
+    await act(async () => selectMode.click());
+    const card = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".app-panel")].find((el) => el.textContent?.includes(name))!;
+    // The selection toolbar's "more" menu, next to the selected count.
+    const more = () =>
+      [...container.querySelectorAll("span")]
+        .find((el) => el.textContent === "mySkills.selectedCount")
+        ?.parentElement?.querySelector<HTMLButtonElement>("button[aria-label='mySkills.moreActions']") ?? null;
+    const button = (text: string) =>
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+
+    // Only a skill to leave out: nothing to delete.
+    await act(async () => card("kept").click());
+    const menuItems = async () => {
+      const toggle = more();
+      if (!toggle) return [];
+      await act(async () => toggle.click());
+      const found = [...document.body.querySelectorAll("button")].map((b) => b.textContent);
+      await act(async () => toggle.click());
+      return found;
+    };
+    expect(await menuItems()).not.toContain("mySkills.deleteSelected");
+
+    await act(async () => card("own").click());
+    await act(async () => more()!.click());
+    await act(async () => button("mySkills.deleteSelected")!.click());
+    const message = [...document.body.querySelectorAll("p")].find((p) =>
+      p.textContent?.includes("mySkills.repo.batchSkip")
+    );
+    expect(message).toBeDefined();
+
+    tauri.deleteManagedSkills.mockResolvedValue({ deleted: 1, failed: [], errors: [] });
+    const confirm = [...message!.parentElement!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "common.delete"
+    )!;
+    await act(async () => confirm.click());
+    expect(tauri.deleteManagedSkills).toHaveBeenCalledWith(["own"]);
   });
 
   it("offers moving the selected Git repo skills that were not moved yet", async () => {

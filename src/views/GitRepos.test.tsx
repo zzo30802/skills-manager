@@ -9,13 +9,11 @@ const api = vi.hoisted(() => ({
   listLibraryRepos: vi.fn(),
   fetchLibraryRepos: vi.fn(),
   listHiddenRepoSkills: vi.fn(),
-  listIgnoredRepoSkills: vi.fn(),
   rescanLibraryRepos: vi.fn(),
   relinkLibraryRepo: vi.fn(),
   forgetLibraryRepo: vi.fn(),
   getSettings: vi.fn(),
   deleteManagedSkill: vi.fn(),
-  unignoreRepoSkill: vi.fn(),
 }));
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
@@ -85,7 +83,6 @@ beforeEach(() => {
   app.sourceUpdates = [];
   api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
   api.listHiddenRepoSkills.mockResolvedValue([]);
-  api.listIgnoredRepoSkills.mockResolvedValue([]);
   api.getSettings.mockResolvedValue(null);
   container = document.createElement("div");
   document.body.append(container);

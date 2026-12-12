@@ -749,16 +749,10 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
         ..Default::default()
     };
     let now = chrono::Utc::now().timestamp_millis();
-    let ignored = read_ignored();
 
     for found in &scan.skills {
         let repo = &scan.repos[found.repo];
         let central_path = found.dir.to_string_lossy().to_string();
-        if rel_string(&found.dir, &library_root)
-            .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)))
-        {
-            continue;
-        }
         match store.get_skill_by_central_path(&central_path)? {
             Some(mut record) => {
                 let was = record.source_type.clone();
@@ -877,9 +871,7 @@ pub fn sync_repo_skills_unlocked(store: &SkillStore) -> Result<RepoSyncReport> {
             let recorded = store
                 .get_skill_by_central_path(&dir.to_string_lossy())?
                 .is_some();
-            let is_ignored = rel_string(&dir, &library_root)
-                .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)));
-            if !recorded && !is_ignored {
+            if !recorded {
                 kept.push(subpath);
             }
         }
@@ -1453,32 +1445,6 @@ fn records_under(store: &SkillStore, repo_root: &Path) -> Result<Vec<SkillRecord
         .collect())
 }
 
-/// Rewrite the removed-skills list for a clone that moved (`to: Some`) or
-/// was forgotten (`to: None`).
-fn move_ignored(from_rel: &str, to_rel: Option<&str>) -> Result<()> {
-    let mut file = read_ignored_file();
-    let prefix = sync_metadata::path_key(&format!("{from_rel}/"));
-    let before = file.paths.clone();
-    file.paths = file
-        .paths
-        .into_iter()
-        .filter_map(|path| {
-            let key = sync_metadata::path_key(&path);
-            if !key.starts_with(&prefix) {
-                return Some(path);
-            }
-            let rest = &path[from_rel.len() + 1..];
-            to_rel.map(|to| format!("{to}/{rest}"))
-        })
-        .collect();
-    if file.paths == before {
-        return Ok(());
-    }
-    file.paths.sort();
-    file.schema_version = IGNORED_SCHEMA_VERSION;
-    write_ignored_file(&file)
-}
-
 fn drop_known_repo(rel_path: &str) -> Result<()> {
     let mut file = read_known_repos();
     let key = sync_metadata::path_key(rel_path);
@@ -1490,8 +1456,7 @@ fn drop_known_repo(rel_path: &str) -> Result<()> {
 
 /// Forget a clone that is gone for good: drop it from the list, clear the
 /// records of its skills (presets and tags with them) and the links that
-/// deployed them, and drop its removed-skills entries. Refused while it is
-/// still on disk. Returns how many records were cleared.
+/// deployed them. Refused while it is still on disk. Returns how many records were cleared.
 pub fn forget_repo(store: &SkillStore, rel_path: &str) -> Result<usize, AppError> {
     let _lock = RepoLock::acquire_foreground("forget library repository").map_err(AppError::io)?;
     let known = known_missing_repo(rel_path)?;
@@ -1501,7 +1466,6 @@ pub fn forget_repo(store: &SkillStore, rel_path: &str) -> Result<usize, AppError
         let why = format!("its git repository {} was forgotten", known.rel_path);
         clear_skill_record_unlocked(store, record, why).map_err(AppError::db)?;
     }
-    move_ignored(&known.rel_path, None).map_err(AppError::io)?;
     drop_known_repo(&known.rel_path).map_err(AppError::io)?;
     if !records.is_empty() {
         sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
@@ -1632,18 +1596,6 @@ pub fn relink_repo(
         store.upsert_skill(&record).map_err(AppError::db)?;
         report.moved += 1;
     }
-    move_ignored(&old.rel_path, Some(&new.rel_path)).map_err(AppError::io)?;
-    // A skill the user removed was recorded again by the scan once its clone
-    // was renamed, before its entry followed: honour the removal again (the
-    // record only; its files stay in the clone).
-    let ignored = read_ignored();
-    for record in records_under(store, &new_root).map_err(AppError::db)? {
-        let removed = rel_string(Path::new(&record.central_path), &library)
-            .is_some_and(|rel| ignored.contains(&sync_metadata::path_key(&rel)));
-        if removed {
-            store.delete_skill(&record.id).map_err(AppError::db)?;
-        }
-    }
     drop_known_repo(&old.rel_path).map_err(AppError::io)?;
     remember_repos(std::slice::from_ref(&info)).map_err(AppError::io)?;
     sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
@@ -1657,121 +1609,6 @@ pub fn relink_repo(
     );
     sync_repo_skills_unlocked(store).map_err(AppError::db)?;
     Ok(report)
-}
-
-// ── Ignored skills ──
-//
-// Deleting a Git project skill only drops the app's record: the folder stays
-// in the clone, so the next scan would record it again. Deleted skills are
-// therefore listed here, by path relative to the skills directory, until the
-// user un-ignores them. Kept in the sync metadata directory with the other
-// library records.
-
-const IGNORED_FILE: &str = "repo-ignored.json";
-const IGNORED_SCHEMA_VERSION: u32 = 1;
-
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct IgnoredFile {
-    schema_version: u32,
-    /// Relative paths, `/`-separated, as the user's clone spells them.
-    paths: Vec<String>,
-}
-
-fn ignored_file_path() -> PathBuf {
-    sync_metadata::metadata_dir().join(IGNORED_FILE)
-}
-
-fn read_ignored_file() -> IgnoredFile {
-    let path = ignored_file_path();
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return IgnoredFile::default(),
-        Err(err) => {
-            log::warn!("repo scan: cannot read {}: {err}", path.display());
-            return IgnoredFile::default();
-        }
-    };
-    // Unreadable means deleted skills come back on the next scan: visible and
-    // undoable, never data loss, so it does not stop the scan.
-    serde_json::from_str(&raw).unwrap_or_else(|err| {
-        log::warn!("repo scan: ignoring corrupt {}: {err}", path.display());
-        IgnoredFile::default()
-    })
-}
-
-/// Path keys (case- and Unicode-folded, as the metadata compares paths) of
-/// the ignored skills.
-fn read_ignored() -> std::collections::HashSet<String> {
-    read_ignored_file()
-        .paths
-        .iter()
-        .map(|p| sync_metadata::path_key(p))
-        .collect()
-}
-
-fn write_ignored_file(file: &IgnoredFile) -> Result<()> {
-    std::fs::create_dir_all(sync_metadata::metadata_dir())?;
-    sync_metadata::atomic_write_json(&ignored_file_path(), file)
-}
-
-/// Keep the scan from recording the skill at `dir` again. The caller holds
-/// the repo lock.
-pub fn ignore_skill_dir_unlocked(dir: &Path) -> Result<()> {
-    let rel = rel_string(dir, &central_repo::skills_dir())
-        .ok_or_else(|| anyhow::anyhow!("{} is not inside the library", dir.display()))?;
-    let mut file = read_ignored_file();
-    let key = sync_metadata::path_key(&rel);
-    if file.paths.iter().any(|p| sync_metadata::path_key(p) == key) {
-        return Ok(());
-    }
-    file.schema_version = IGNORED_SCHEMA_VERSION;
-    file.paths.push(rel);
-    file.paths.sort();
-    write_ignored_file(&file)
-}
-
-/// A skill the user removed from the app, whose folder stays in its clone.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct IgnoredRepoSkill {
-    /// Relative to the skills directory.
-    pub path: String,
-    /// Whether the folder is still there.
-    pub exists: bool,
-}
-
-pub fn list_ignored() -> Vec<IgnoredRepoSkill> {
-    let root = central_repo::skills_dir();
-    read_ignored_file()
-        .paths
-        .into_iter()
-        .map(|path| IgnoredRepoSkill {
-            exists: skill_metadata::is_valid_skill_dir(&root.join(&path)),
-            path,
-        })
-        .collect()
-}
-
-/// Take `path` off the ignore list and scan, so the skill is recorded again
-/// at once. `false` if it was not listed.
-pub fn unignore_and_rescan(store: &SkillStore, path: &str) -> Result<(bool, RepoSyncReport)> {
-    let _lock = RepoLock::acquire_foreground("un-ignore library skill")?;
-    let removed = unignore_unlocked(path)?;
-    Ok((removed, sync_repo_skills_unlocked(store)?))
-}
-
-/// Take the skill at `rel` (relative to the skills directory) off the
-/// ignore list; `true` if it was listed. The caller holds the repo lock.
-pub(crate) fn unignore_unlocked(rel: &str) -> Result<bool> {
-    let mut file = read_ignored_file();
-    let key = sync_metadata::path_key(rel);
-    let before = file.paths.len();
-    file.paths.retain(|p| sync_metadata::path_key(p) != key);
-    if file.paths.len() == before {
-        return Ok(false);
-    }
-    file.schema_version = IGNORED_SCHEMA_VERSION;
-    write_ignored_file(&file)?;
-    Ok(true)
 }
 
 /// [`sync_repo_skills_unlocked`] under the repo lock, for startup, the CLI
@@ -2182,13 +2019,10 @@ mod tests {
         write_skill(&helper, "helper");
         let fresh = repo.join("ios/ios-new");
         write_skill(&fresh, "ios-new");
-        let unwanted = repo.join("ios/unwanted");
-        write_skill(&unwanted, "unwanted");
-        ignore_skill_dir_unlocked(&unwanted).unwrap();
         sync_repo_skills_unlocked(&lib.store).unwrap();
 
         // The recorded skill is untouched; the new one outside is not added
-        // but listed; an ignored one is not listed.
+        // but listed.
         let after = lib.skill_at(&testing).unwrap();
         assert_eq!(
             (
@@ -2431,10 +2265,11 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_missing_repo_skill_does_not_ignore_its_path() {
+    fn a_cleared_missing_repo_skill_comes_back_when_its_folder_does() {
         let lib = Library::new();
         let (ios, skill, id) = recorded_repo_skill(&lib);
-        fs::rename(&skill, ios.join(".aside")).unwrap();
+        let aside = ios.join(".aside");
+        fs::rename(&skill, &aside).unwrap();
         sync_repo_skills_unlocked(&lib.store).unwrap();
 
         let result = crate::commands::skills::delete_managed_skills_by_ids(
@@ -2444,7 +2279,30 @@ mod tests {
         .unwrap();
         assert_eq!(result.deleted, 1);
         assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
-        assert!(list_ignored().is_empty());
+
+        // Nothing remembers the removal: the folder back is a skill again.
+        fs::rename(&aside, &skill).unwrap();
+        let report = sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert_eq!(report.added, 1);
+        assert!(lib.skill_at(&skill).is_some());
+    }
+
+    #[test]
+    fn an_old_removed_list_no_longer_hides_a_skill() {
+        let lib = Library::new();
+        let ios = clone_at("skills-ios", None);
+        let skill = ios.join("swiftui-review");
+        write_skill(&skill, "swiftui-review");
+        // The file an earlier version kept, in its own format.
+        fs::create_dir_all(sync_metadata::metadata_dir()).unwrap();
+        fs::write(
+            sync_metadata::metadata_dir().join("repo-ignored.json"),
+            r#"{"schema_version":1,"paths":["skills-ios/swiftui-review"]}"#,
+        )
+        .unwrap();
+
+        sync_repo_skills_unlocked(&lib.store).unwrap();
+        assert!(lib.skill_at(&skill).is_some());
     }
 
     #[test]
@@ -2943,17 +2801,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn relinking_a_renamed_clone_keeps_ids_presets_tags_links_and_removals() {
+    fn relinking_a_renamed_clone_keeps_ids_presets_tags_and_links() {
         use std::os::unix::fs::symlink;
         let mut lib = Library::new();
         let (ios, skill, id) = recorded_repo_skill(&lib);
-        // A skill the user removed from the app: its folder stays ignored.
-        let removed = ios.join("old-one");
-        write_skill(&removed, "old-one");
-        commit_all(&ios, "add old-one");
-        sync_repo_skills_unlocked(&lib.store).unwrap();
-        let removed_id = lib.skill_at(&removed).unwrap().id;
-        crate::commands::skills::delete_managed_skills_by_ids(&lib.store, &[removed_id]).unwrap();
         // Deployed as links to an agent and to a project.
         let agent_link = lib.base.join("agent/swiftui-review");
         fs::create_dir_all(agent_link.parent().unwrap()).unwrap();
@@ -3000,17 +2851,6 @@ mod tests {
         );
         assert_eq!(fs::read_link(&agent_link).unwrap(), new_skill);
         assert_eq!(fs::read_link(&project_link).unwrap(), new_skill);
-        assert_eq!(
-            list_ignored()
-                .into_iter()
-                .map(|i| i.path)
-                .collect::<Vec<_>>(),
-            vec!["ios-renamed/old-one".to_string()]
-        );
-        assert!(
-            lib.skill_at(&renamed.join("old-one")).is_none(),
-            "still removed"
-        );
         assert!(list_repos().iter().all(|r| r.rel_path != "skills-ios"));
 
         lib.relaunch();
@@ -3129,13 +2969,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn forgetting_a_vanished_clone_clears_its_records_links_and_removals() {
+    fn forgetting_a_vanished_clone_clears_its_records_and_links() {
         use std::os::unix::fs::symlink;
         let mut lib = Library::new();
         let (ios, skill, id) = recorded_repo_skill(&lib);
-        let removed = ios.join("old-one");
-        write_skill(&removed, "old-one");
-        ignore_skill_dir_unlocked(&removed).unwrap();
         let project_link = project_skills(&lib, "app").join("swiftui-review");
         symlink(&skill, &project_link).unwrap();
 
@@ -3155,7 +2992,6 @@ mod tests {
             "dangling link removed"
         );
         assert!(list_repos().is_empty());
-        assert!(list_ignored().is_empty());
         lib.relaunch();
         assert!(lib.store.get_skill_by_id(&id).unwrap().is_none());
     }

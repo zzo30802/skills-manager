@@ -62,6 +62,7 @@ import { countHiddenSelected, hiddenSelectionTexts } from "../lib/selectionVisib
 import { buildSkillRows, renderedSkillIds, type SkillListRow } from "../lib/skillRows";
 import { channelsForSkills } from "../lib/skillChannels";
 import {
+  isDeletableInApp,
   isRepoMissingSkill,
   isRepoSkill,
   repoFolderName,
@@ -477,14 +478,21 @@ export function MySkills() {
     [isMultiSelect, sourceRows, selectedIds]
   );
   const hiddenTexts = hiddenSelectionTexts(t, selectedIds.size, hiddenSelectedCount);
-  // Git project skills among the selection only lose their record: say so.
-  const selectedRepoCount = useMemo(
-    () => skills.filter((skill) => selectedIds.has(skill.id) && isRepoSkill(skill)).length,
-    [skills, selectedIds]
+  // Git project skills in their clone are deleted there: a batch delete
+  // leaves them out and says how many.
+  const deleteIds = useMemo(() => {
+    const kept = new Set(skills.filter((skill) => !isDeletableInApp(skill)).map((skill) => skill.id));
+    return Array.from(selectedIds).filter((id) => !kept.has(id));
+  }, [skills, selectedIds]);
+  const keptRepoCount = selectedIds.size - deleteIds.length;
+  const deleteTexts = hiddenSelectionTexts(
+    t,
+    deleteIds.length,
+    isMultiSelect ? countHiddenSelected(new Set(deleteIds), renderedSkillIds(sourceRows)) : 0
   );
-  const batchDeleteMessage = selectedRepoCount > 0
-    ? `${hiddenTexts.deleteConfirm} ${t("mySkills.repo.batchNote", { count: selectedRepoCount })}`
-    : hiddenTexts.deleteConfirm;
+  const batchDeleteMessage = keptRepoCount > 0
+    ? `${deleteTexts.deleteConfirm} ${t("mySkills.repo.batchSkip", { count: keptRepoCount })}`
+    : deleteTexts.deleteConfirm;
   // A trial copy moved into the user's repo is not offered for deploying, so
   // it does not clash with the copy.
   const sameNamed = useMemo(() => sameNamedSkills(skills.filter((skill) => !skill.moved_to)), [skills]);
@@ -716,7 +724,7 @@ export function MySkills() {
   );
 
   const handleBatchDelete = async () => {
-    const ids = Array.from(selectedIds);
+    const ids = deleteIds;
     try {
       const result = await api.deleteManagedSkills(ids);
       if (selectedSkill && ids.includes(selectedSkill.id) && !result.failed.includes(selectedSkill.id)) {
@@ -1228,11 +1236,7 @@ export function MySkills() {
       : skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
 
   const deleteLabel = (skill: ManagedSkill) =>
-    !isRepoSkill(skill)
-      ? t("common.delete")
-      : isRepoMissingSkill(skill)
-        ? t("mySkills.repo.removeRecord")
-        : t("mySkills.repo.remove");
+    isRepoSkill(skill) ? t("mySkills.repo.removeRecord") : t("common.delete");
 
   const refreshLabel = (skill: ManagedSkill) =>
     skill.source_type === "local" || skill.source_type === "import"
@@ -1269,13 +1273,16 @@ export function MySkills() {
           onSelect: () => handleRefreshSkill(skill),
         }]
       : []),
-    {
-      key: "delete",
-      label: deleteLabel(skill),
-      icon: <Trash2 className="h-3.5 w-3.5" />,
-      danger: true,
-      onSelect: () => setSkillToDelete(skill),
-    },
+    // A Git project skill in its clone is deleted there, so it has no delete.
+    ...(isDeletableInApp(skill)
+      ? [{
+          key: "delete",
+          label: deleteLabel(skill),
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => setSkillToDelete(skill),
+        }]
+      : []),
   ];
 
   const statusBadge = (
@@ -1546,13 +1553,15 @@ export function MySkills() {
                   onSelect: handleBatchRefresh,
                 }]
               : []),
-            {
-              key: "delete",
-              tone: "danger" as const,
-              label: t("mySkills.deleteSelected", { count: selectedIds.size }),
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              onSelect: () => setBatchDeleteConfirm(true),
-            },
+            ...(deleteIds.length > 0
+              ? [{
+                  key: "delete",
+                  tone: "danger" as const,
+                  label: t("mySkills.deleteSelected", { count: deleteIds.length }),
+                  icon: <Trash2 className="h-3.5 w-3.5" />,
+                  onSelect: () => setBatchDeleteConfirm(true),
+                }]
+              : []),
           ]}
           labels={{
             hint: t("mySkills.selectHint"),
@@ -2128,12 +2137,7 @@ export function MySkills() {
         title={skillToDelete && isRepoSkill(skillToDelete) ? deleteLabel(skillToDelete) : t("mySkills.delete")}
         message={
           skillToDelete && isRepoSkill(skillToDelete)
-            ? t(
-                isRepoMissingSkill(skillToDelete)
-                  ? "mySkills.repo.removeMissingConfirm"
-                  : "mySkills.repo.removeConfirm",
-                { name: skillToDelete.name }
-              )
+            ? t("mySkills.repo.removeMissingConfirm", { name: skillToDelete.name })
             : t("mySkills.deleteConfirm", { name: skillToDelete?.name || "" })
         }
         onClose={() => setSkillToDelete(null)}

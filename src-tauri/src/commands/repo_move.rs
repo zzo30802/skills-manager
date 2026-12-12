@@ -360,8 +360,6 @@ struct Undo {
     records: Vec<SkillRecord>,
     /// (link, where it pointed, where it points now)
     links: Vec<(PathBuf, PathBuf, PathBuf)>,
-    /// Copies taken off the removed-skills list.
-    unignored: Vec<PathBuf>,
 }
 
 impl Undo {
@@ -407,14 +405,6 @@ impl Undo {
         }
         for dir in &self.made_dirs {
             let _ = std::fs::remove_dir(dir);
-        }
-        for copy in &self.unignored {
-            if let Err(err) = repo_library::ignore_skill_dir_unlocked(copy) {
-                log::warn!(
-                    "move to repo: cannot ignore {} again: {err}",
-                    copy.display()
-                );
-            }
         }
         if let Err(err) = sync_metadata::write_all_from_db_unlocked(store) {
             log::warn!("move to repo: cannot rewrite the metadata: {err}");
@@ -576,11 +566,6 @@ fn carry_out(
         record.updated_at = now;
         store.upsert_skill(&record).map_err(AppError::db)?;
         undo.records.push(before);
-        if let Some(rel) = repo_library::rel_string(dest, &library_root) {
-            if repo_library::unignore_unlocked(&rel).map_err(AppError::io)? {
-                undo.unignored.push(dest.clone());
-            }
-        }
     }
     sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
     repo_library::sync_repo_skills_unlocked(store).map_err(AppError::io)?;
@@ -1054,32 +1039,6 @@ mod tests {
         let define = fx.id_of(&fx.trial.join("skills/define"));
         let preview = preview_move_to_repo_internal(&fx.store, &[define]).unwrap();
         assert_eq!(preview.targets[0].folders, ["skills/ios"]);
-    }
-
-    #[test]
-    fn a_copy_comes_off_the_removed_list() {
-        let fx = Fx::new();
-        let id = fx.id_of(&fx.loop_dir());
-        let dest = fx.mine.join("ios/loop");
-        repo_library::ignore_skill_dir_unlocked(&dest).unwrap();
-        fx.move_to(std::slice::from_ref(&id), "ios").unwrap();
-        assert!(repo_library::list_ignored().is_empty());
-        assert_eq!(fx.record_at(&dest).unwrap().id, id);
-    }
-
-    #[test]
-    fn a_failed_move_puts_a_removed_copy_back_on_the_removed_list() {
-        let fx = Fx::new();
-        let id = fx.id_of(&fx.loop_dir());
-        let dest = fx.mine.join("ios/loop");
-        repo_library::ignore_skill_dir_unlocked(&dest).unwrap();
-        FAIL_AFTER_SCAN.with(|fail| fail.set(true));
-        fx.move_to(std::slice::from_ref(&id), "ios").unwrap_err();
-        let ignored: Vec<String> = repo_library::list_ignored()
-            .into_iter()
-            .map(|i| i.path)
-            .collect();
-        assert_eq!(ignored, ["me/my-skills/ios/loop"]);
     }
 
     #[test]

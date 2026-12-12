@@ -263,7 +263,6 @@ fn describe(refusal: &AddToRepoRefusal) -> String {
 #[derive(Default)]
 struct Undo {
     dest: Option<PathBuf>,
-    reignore: bool,
     recorded: Option<String>,
     /// (where a copy was, where it was moved aside)
     moved: Vec<(PathBuf, PathBuf)>,
@@ -306,11 +305,6 @@ impl Undo {
         if let Some(dest) = &self.dest {
             if let Err(err) = std::fs::remove_dir_all(dest) {
                 log::warn!("add to repo: cannot remove {}: {err}", dest.display());
-            }
-            if self.reignore {
-                if let Err(err) = repo_library::ignore_skill_dir_unlocked(dest) {
-                    log::warn!("add to repo: cannot ignore {} again: {err}", dest.display());
-                }
             }
         }
         if let Some(id) = &self.recorded {
@@ -445,10 +439,6 @@ fn move_in(
     }
     undo.dest = Some(dest.to_path_buf());
 
-    let library_root = central_repo::skills_dir();
-    if let Some(rel) = repo_library::rel_string(dest, &library_root) {
-        undo.reignore = repo_library::unignore_unlocked(&rel).map_err(AppError::io)?;
-    }
     repo_library::sync_repo_skills_unlocked(store).map_err(AppError::io)?;
     let record = store
         .get_all_skills()
@@ -1089,21 +1079,9 @@ mod tests {
     }
 
     #[test]
-    fn adding_where_a_removed_skill_was_restores_it_to_the_library() {
-        let fx = Fx::new();
-        let ios = fx.clone("ios", &["review"]);
-        repo_library::ignore_skill_dir_unlocked(&ios.join("ios-testing")).unwrap();
-        fx.project_skill(".claude/skills", "ios-testing", "mine");
-        fx.add("ios-testing", "ios", "", &["claude_code"]).unwrap();
-        assert!(repo_library::list_ignored().is_empty());
-        assert!(fx.record_at(&ios.join("ios-testing")).is_some());
-    }
-
-    #[test]
     fn a_failure_puts_everything_back() {
         let fx = Fx::new();
         let ios = fx.clone("ios", &["review"]);
-        repo_library::ignore_skill_dir_unlocked(&ios.join("ios-testing")).unwrap();
         let original = fx.project_skill(".claude/skills", "ios-testing", "mine");
         let before = content_hash::hash_directory(&original).unwrap();
         let records = fx.store.get_all_skills().unwrap().len();
@@ -1122,7 +1100,6 @@ mod tests {
         assert!(fs::symlink_metadata(fx.project.join(".cursor/skills/ios-testing")).is_err());
         assert!(!ios.join("ios-testing").exists());
         assert_eq!(fx.store.get_all_skills().unwrap().len(), records);
-        assert_eq!(repo_library::list_ignored().len(), 1, "removed again");
         assert_eq!(fx.leftovers(), Vec::<PathBuf>::new());
         assert!(run(&ios, &["status", "--porcelain"]).is_empty());
         let metadata = fs::read_dir(sync_metadata::metadata_dir().join("skills"))

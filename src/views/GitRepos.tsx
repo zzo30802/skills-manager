@@ -8,7 +8,6 @@ import * as api from "../lib/tauri";
 import { isOffDefault, repoBadges, shortRemote, type RepoBadgeTone } from "../lib/repoStatus";
 import type {
   HiddenRepoSkill,
-  IgnoredRepoSkill,
   LibraryRepo,
   SkillRef,
 } from "../lib/tauri";
@@ -41,15 +40,13 @@ const BADGE_TONE: Record<RepoBadgeTone, string> = {
  * The git repositories cloned into the library with their git status, the
  * skills of each that the checked-out branch does not have (hidden from the
  * library until a branch that has them is checked out), clones gone from the
- * library (to relink where they moved, or forget), and the Git project skills
- * the user removed from the app (their folders stay in the clone).
+ * library (to relink where they moved, or forget).
  */
 export function GitRepos() {
   const { t } = useTranslation();
   const { managedSkills, refreshManagedSkills, repoStatuses, sourceUpdates, refreshRepoStatus } = useApp();
   const [repos, setRepos] = useState<LibraryRepo[]>([]);
   const [hidden, setHidden] = useState<HiddenRepoSkill[]>([]);
-  const [ignored, setIgnored] = useState<IgnoredRepoSkill[]>([]);
   // Whether the user named their accounts, so each clone can say whose it is.
   const [hasAccounts, setHasAccounts] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -58,15 +55,13 @@ export function GitRepos() {
 
   const load = useCallback(async () => {
     try {
-      const [nextRepos, nextHidden, nextIgnored, accounts] = await Promise.all([
+      const [nextRepos, nextHidden, accounts] = await Promise.all([
         api.listLibraryRepos(),
         api.listHiddenRepoSkills(),
-        api.listIgnoredRepoSkills(),
         api.getSettings(MY_GIT_ACCOUNTS_KEY),
       ]);
       setRepos(nextRepos);
       setHidden(nextHidden);
-      setIgnored(nextIgnored);
       setHasAccounts(!!accounts?.trim());
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
@@ -396,40 +391,6 @@ export function GitRepos() {
               </div>
             );
           })
-        )}
-        {ignored.length > 0 && (
-          <div className="px-5 py-3">
-            <h3 className="mb-2 text-[13px] font-semibold text-primary">{t("gitRepos.ignoredTitle")}</h3>
-            <div className="space-y-1.5">
-              {ignored.map((skill) => (
-                <div key={skill.path} className="flex items-center gap-3">
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate font-mono text-[12px]",
-                      skill.exists ? "text-secondary" : "text-muted line-through"
-                    )}
-                    title={skill.exists ? skill.path : t("gitRepos.ignoredGone")}
-                  >
-                    {skill.path}
-                  </span>
-                  <button
-                    type="button"
-                    className={smallButton}
-                    disabled={busy !== null}
-                    onClick={() =>
-                      void run(`unignore:${skill.path}`, async () => {
-                        await api.unignoreRepoSkill(skill.path);
-                        return t("gitRepos.unignored", { path: skill.path });
-                      })
-                    }
-                  >
-                    {busy === `unignore:${skill.path}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                    {t("gitRepos.unignore")}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
         )}
       </div>
       <ConfirmDialog

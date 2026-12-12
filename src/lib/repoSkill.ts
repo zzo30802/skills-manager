@@ -18,6 +18,13 @@ export const isRepoMissingSkill = (skill: Pick<ManagedSkill, "status">) =>
   skill.status === "repo_missing";
 
 /**
+ * Whether the app deletes it. A Git project skill is deleted in its clone
+ * (the app follows); only the record of one whose clone is gone goes here.
+ */
+export const isDeletableInApp = (skill: Pick<ManagedSkill, "source_type" | "status">) =>
+  !isRepoSkill(skill) || isRepoMissingSkill(skill);
+
+/**
  * The skills the app shows: every one but those off the checked-out branch
  * of their clone, which the Git Repos page lists instead.
  */

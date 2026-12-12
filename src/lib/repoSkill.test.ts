@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { repoFolderName, repoLabel, sameNamedSkills, shownSkills } from "./repoSkill";
+import { isDeletableInApp, repoFolderName, repoLabel, sameNamedSkills, shownSkills } from "./repoSkill";
 import type { ManagedSkill } from "./tauri";
 
 const skill = (id: string, central_path: string, source_subpath: string | null = null) =>
@@ -54,5 +54,13 @@ describe("repoLabel", () => {
 
   it("names only the clone once it left the library", () => {
     expect(repoLabel({ ...base, status: "repo_missing" }, "detached")).toBe("skills-ios");
+  });
+});
+
+describe("isDeletableInApp", () => {
+  it("leaves a Git repo skill in its clone to the repository, but clears one whose clone is gone", () => {
+    expect(isDeletableInApp({ source_type: "repo", status: "ok" })).toBe(false);
+    expect(isDeletableInApp({ source_type: "repo", status: "repo_missing" })).toBe(true);
+    expect(isDeletableInApp({ source_type: "local", status: "ok" })).toBe(true);
   });
 });

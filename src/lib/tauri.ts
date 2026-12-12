@@ -369,12 +369,6 @@ export interface RelinkReport {
   merged: number;
 }
 
-export interface IgnoredRepoSkill {
-  /** Relative to the library's skills folder. */
-  path: string;
-  exists: boolean;
-}
-
 export const rescanLibraryRepos = () => invoke<RepoSyncReport>("rescan_library_repos");
 
 export const listLibraryRepos = () => invoke<LibraryRepo[]>("list_library_repos");
@@ -504,12 +498,6 @@ export const forgetLibraryRepo = (relPath: string) =>
 
 export const relinkLibraryRepo = (fromRelPath: string, toRelPath: string) =>
   invoke<RelinkReport>("relink_library_repo", { fromRelPath, toRelPath });
-
-export const listIgnoredRepoSkills = () =>
-  invoke<IgnoredRepoSkill[]>("list_ignored_repo_skills");
-
-export const unignoreRepoSkill = (path: string) =>
-  invoke<RepoSyncReport>("unignore_repo_skill", { path });
 
 export const installLocal = (sourcePath: string, name?: string) =>
   invoke<InstallLocalResult>("install_local", { sourcePath, name: name || null });
