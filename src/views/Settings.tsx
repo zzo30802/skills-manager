@@ -62,6 +62,7 @@ import { AgentIcon } from "../components/AgentIcon";
 import { AgentIconPicker } from "../components/AgentIconPicker";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { WhatsNewDialog } from "../components/WhatsNewDialog";
+import { MyAccountsSetting } from "../components/MyAccountsSetting";
 import { loadChangelog, selectWhatsNew, type ChangelogEntry } from "../lib/changelog";
 import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
@@ -1664,6 +1665,14 @@ export function Settings() {
                 </button>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Git repositories in the library */}
+        <section>
+          <h2 className="app-section-title mb-3">{t("settings.myAccounts.section")}</h2>
+          <div className="app-panel overflow-hidden divide-y divide-border-faint">
+            <MyAccountsSetting />
           </div>
         </section>
 

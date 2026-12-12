@@ -338,8 +338,6 @@ export interface LibraryRepo {
   relink_candidates: string[];
   /** Skill folders left out because the clone has skills in standard folders. */
   skipped: string[];
-  /** Marked as someone else's repository being tried out. */
-  trial: boolean;
 }
 
 /** A name in a clone whose commit holds a skill. */
@@ -394,12 +392,12 @@ export interface RepoSkillDiffList {
 
 export interface RepoSkillChanges {
   /**
-   * The changes not committed, as `git diff HEAD` and untracked files; in a
-   * clone being tried out, since the author's original, my commits included.
+   * The changes not committed, as `git diff HEAD` and untracked files; in
+   * someone else's clone, since the author's original, my commits included.
    */
   mine: RepoSkillDiffList;
-  /** The clone is marked as being tried out. */
-  trial: boolean;
+  /** The clone is someone else's: its remote names none of my accounts. */
+  others: boolean;
   /**
    * What the upstream changed since the commit it shares with the branch, as
    * of the last fetch; null when the branch tracks nothing.
@@ -489,8 +487,8 @@ export interface LibraryRepoStatus {
   /** Off the default branch only: the projects using this clone, and whether an agent does globally. */
   used_by: string[];
   used_globally: boolean;
-  /** Marked as being tried out: its commits stay local. */
-  trial: boolean;
+  /** Someone else's: its remote names none of my accounts, so its commits stay local. */
+  others: boolean;
 }
 
 export const listLibraryRepoStatus = () =>
@@ -503,9 +501,6 @@ export const fetchLibraryRepos = (force: boolean) =>
 /** Forget a missing clone; resolves to the number of skill records cleared. */
 export const forgetLibraryRepo = (relPath: string) =>
   invoke<number>("forget_library_repo", { relPath });
-
-export const setLibraryRepoTrial = (relPath: string, trial: boolean) =>
-  invoke<void>("set_library_repo_trial", { relPath, trial });
 
 export const relinkLibraryRepo = (fromRelPath: string, toRelPath: string) =>
   invoke<RelinkReport>("relink_library_repo", { fromRelPath, toRelPath });

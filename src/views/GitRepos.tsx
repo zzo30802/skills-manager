@@ -14,6 +14,7 @@ import type {
 } from "../lib/tauri";
 import { cn } from "../utils";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { MY_GIT_ACCOUNTS_KEY } from "../components/MyAccountsSetting";
 import { SourceUpdates } from "../components/SourceUpdates";
 
 const smallButton = "app-button-secondary h-7 shrink-0 gap-1.5 px-2.5 py-0 text-[12px]";
@@ -49,20 +50,24 @@ export function GitRepos() {
   const [repos, setRepos] = useState<LibraryRepo[]>([]);
   const [hidden, setHidden] = useState<HiddenRepoSkill[]>([]);
   const [ignored, setIgnored] = useState<IgnoredRepoSkill[]>([]);
+  // Whether the user named their accounts, so each clone can say whose it is.
+  const [hasAccounts, setHasAccounts] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [nextRepos, nextHidden, nextIgnored] = await Promise.all([
+      const [nextRepos, nextHidden, nextIgnored, accounts] = await Promise.all([
         api.listLibraryRepos(),
         api.listHiddenRepoSkills(),
         api.listIgnoredRepoSkills(),
+        api.getSettings(MY_GIT_ACCOUNTS_KEY),
       ]);
       setRepos(nextRepos);
       setHidden(nextHidden);
       setIgnored(nextIgnored);
+      setHasAccounts(!!accounts?.trim());
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
     }
@@ -173,6 +178,9 @@ export function GitRepos() {
           {t("gitRepos.refresh")}
         </button>
       </div>
+      {!hasAccounts && repos.length > 0 && (
+        <p className="text-[12px] text-muted">{t("gitRepos.accountsHint")}</p>
+      )}
       <div className="app-panel overflow-hidden divide-y divide-border-faint">
         {repos.length === 0 ? (
           <p className="px-5 py-3 text-[12px] text-muted">{t("gitRepos.empty")}</p>
@@ -199,6 +207,18 @@ export function GitRepos() {
                   >
                     {repo.rel_path}
                   </span>
+                  {hasAccounts && status && !repo.missing && (
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium",
+                        status.others
+                          ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                          : "bg-surface-hover text-muted"
+                      )}
+                    >
+                      {t(status.others ? "gitRepos.others" : "gitRepos.mine")}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate text-[12px] text-muted" title={repo.origin_url ?? undefined}>
                     {repo.origin_url && shortRemote(repo.origin_url)}
                   </span>
@@ -234,25 +254,6 @@ export function GitRepos() {
                       <span className="shrink-0 font-mono text-[12px] text-muted">
                         {repo.branch ?? t("gitRepos.detached")}
                       </span>
-                      <button
-                        type="button"
-                        aria-pressed={repo.trial}
-                        title={t("gitRepos.trialHint")}
-                        className={cn(
-                          smallButton,
-                          repo.trial && "border-sky-500/40 bg-sky-500/12 text-sky-700 dark:text-sky-300"
-                        )}
-                        disabled={busy !== null}
-                        onClick={() =>
-                          void run(`trial:${repo.rel_path}`, async () => {
-                            await api.setLibraryRepoTrial(repo.rel_path, !repo.trial);
-                            return undefined;
-                          })
-                        }
-                      >
-                        {busy === `trial:${repo.rel_path}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                        {t(repo.trial ? "gitRepos.trial" : "gitRepos.markTrial")}
-                      </button>
                     </>
                   )}
                 </div>

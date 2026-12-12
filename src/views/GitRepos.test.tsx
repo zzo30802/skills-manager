@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
   rescanLibraryRepos: vi.fn(),
   relinkLibraryRepo: vi.fn(),
   forgetLibraryRepo: vi.fn(),
-  setLibraryRepoTrial: vi.fn(),
+  getSettings: vi.fn(),
   deleteManagedSkill: vi.fn(),
   unignoreRepoSkill: vi.fn(),
 }));
@@ -44,7 +44,6 @@ const repo = (rel_path: string, over: Partial<LibraryRepo> = {}): LibraryRepo =>
   missing: false,
   relink_candidates: [],
   skipped: [],
-  trial: false,
   ...over,
 });
 
@@ -87,6 +86,7 @@ beforeEach(() => {
   api.listLibraryRepos.mockResolvedValue([repo("skills-ios")]);
   api.listHiddenRepoSkills.mockResolvedValue([]);
   api.listIgnoredRepoSkills.mockResolvedValue([]);
+  api.getSettings.mockResolvedValue(null);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -242,7 +242,7 @@ describe("GitRepos", () => {
     upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
     unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
     missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
-    trial: false,
+    others: false,
     ...over,
   });
 
@@ -257,22 +257,30 @@ describe("GitRepos", () => {
     expect(row("android-skills")).toContain("gitRepos.status.synced");
   });
 
-  it("marks a clone as tried out, or no longer, and reads everything again", async () => {
-    api.setLibraryRepoTrial.mockResolvedValue(undefined);
-    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("ios-skills", { trial: true })]);
+  it("says whose each clone is once my accounts are set, and has no trial switch", async () => {
+    api.getSettings.mockResolvedValue("me");
+    api.listLibraryRepos.mockResolvedValue([repo("skills-ios"), repo("theirs"), repo("gone", { missing: true })]);
+    app.repoStatuses = [
+      status(),
+      status({ rel_path: "theirs", others: true }),
+      status({ rel_path: "gone", missing: true }),
+    ];
     await render();
-    const trialButton = (name: string) =>
-      container.querySelector(`[data-testid="repo:${name}"]`)!.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-    expect(trialButton("skills-ios").getAttribute("aria-pressed")).toBe("false");
-    expect(trialButton("ios-skills").getAttribute("aria-pressed")).toBe("true");
-    expect(trialButton("skills-ios").textContent).toBe("gitRepos.markTrial");
-    expect(trialButton("ios-skills").textContent).toBe("gitRepos.trial");
+    expect(api.getSettings).toHaveBeenCalledWith("my_git_accounts");
+    const row = (name: string) => container.querySelector(`[data-testid="repo:${name}"]`)!.textContent!;
+    expect(row("skills-ios")).toContain("gitRepos.mine");
+    expect(row("theirs")).toContain("gitRepos.others");
+    expect(row("gone")).not.toMatch(/gitRepos\.(mine|others)/);
+    expect(container.textContent).not.toContain("gitRepos.accountsHint");
+    expect(container.querySelector("button[aria-pressed]")).toBeNull();
+  });
 
-    await click(trialButton("skills-ios"));
-    expect(api.setLibraryRepoTrial).toHaveBeenCalledWith("skills-ios", true);
-    await click(trialButton("ios-skills"));
-    expect(api.setLibraryRepoTrial).toHaveBeenLastCalledWith("ios-skills", false);
-    expect(app.refreshRepoStatus).toHaveBeenCalledTimes(3);
+  it("without my accounts, labels no clone and says where to set them", async () => {
+    api.getSettings.mockResolvedValue("  ");
+    app.repoStatuses = [status({ others: true })];
+    await render();
+    expect(container.textContent).toContain("gitRepos.accountsHint");
+    expect(container.textContent).not.toMatch(/gitRepos\.(mine|others)/);
   });
 
   it("shows changes, commits not pushed and new commits as status only: git is done in a terminal", async () => {
@@ -284,12 +292,6 @@ describe("GitRepos", () => {
     expect(row.textContent).toContain('gitRepos.status.unpushed{"count":1}');
     expect(row.textContent).toContain('gitRepos.status.behind{"count":3}');
     expect(row.textContent).not.toMatch(/gitRepos\.(commit|push|pull)\./);
-  });
-
-  it("has no trial switch for a missing clone", async () => {
-    api.listLibraryRepos.mockResolvedValue([repo("skills-ios", { missing: true })]);
-    await render();
-    expect(container.querySelector("button[aria-pressed]")).toBeNull();
   });
 
   it("shows why a fetch failed and when one last worked", async () => {

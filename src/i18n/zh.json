@@ -530,7 +530,7 @@
     },
     "repoChanges": {
       "mineHint": "还没提交。在终端执行 git checkout、git pull 可能覆盖或丢掉这些修改。",
-      "trialMineHint": "和作者原版比：本机 commit 和还没提交的都算。",
+      "othersMineHint": "和作者原版比：本机 commit 和还没提交的都算。",
       "authorHint": "{{upstream}} 在你的版本之后的修改。上次 fetch：{{time}}。",
       "authorAlsoMine": "你也有修改，先别在终端执行 git pull。",
       "neverFetched": "从未",
@@ -599,9 +599,6 @@
     "detached": "detached",
     "missing": "缺失",
     "forget": "忘记",
-    "trial": "试用中",
-    "markTrial": "标为试用中",
-    "trialHint": "试用别人的 repo：commit 只留在这台电脑，不推送。再点一下取消。",
     "ignoredTitle": "已移除的 Skill",
     "ignoredGone": "找不到文件夹",
     "unignore": "恢复",
@@ -665,7 +662,10 @@
       "retrack": "恢复追踪",
       "untracked": "不再追踪（{{count}}）",
       "readError": "无法读取 .skill-sources.json：{{error}}"
-    }
+    },
+    "mine": "我的",
+    "others": "别人的",
+    "accountsHint": "到「设置」填你的账号，就会标出每个 repo 是我的还是别人的。"
   },
   "install": {
     "title": "安装 Skills",
@@ -1000,7 +1000,14 @@
     "trayIconDesc": "在系统托盘中显示图标，便于快速执行显示和退出操作。",
     "trayIcon_on": "显示",
     "trayIcon_off": "隐藏",
-    "trayIconOffHint": "托盘图标已隐藏，关闭窗口时将直接退出应用。"
+    "trayIconOffHint": "托盘图标已隐藏，关闭窗口时将直接退出应用。",
+    "myAccounts": {
+      "section": "Git Repo",
+      "title": "我的账号",
+      "description": "你的 Git 账号和组织，用逗号分开。远端不在这些账号下的 repo 会标成「别人的」：本地 commit 只算在本地，「我的修改」从作者原版算起。",
+      "placeholder": "例如 my-name, my-org",
+      "saved": "已保存账号"
+    }
   },
   "closeAction": {
     "title": "关闭行为",

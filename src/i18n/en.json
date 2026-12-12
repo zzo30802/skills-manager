@@ -530,7 +530,7 @@
     },
     "repoChanges": {
       "mineHint": "Not committed yet. git checkout or git pull in a terminal can overwrite or discard these changes.",
-      "trialMineHint": "Compared with the author's original: local commits and uncommitted changes both count.",
+      "othersMineHint": "Compared with the author's original: local commits and uncommitted changes both count.",
       "authorHint": "What {{upstream}} changed after your version. Last fetch: {{time}}.",
       "authorAlsoMine": "You have changes of your own: don't run git pull in a terminal yet.",
       "neverFetched": "never",
@@ -599,9 +599,6 @@
     "detached": "detached",
     "missing": "Missing",
     "forget": "Forget",
-    "trial": "Trying out",
-    "markTrial": "Mark as trial",
-    "trialHint": "Someone else's repo you are trying out: commits stay on this Mac and are not pushed. Click again to unmark.",
     "ignoredTitle": "Removed skills",
     "ignoredGone": "Folder not found",
     "unignore": "Restore",
@@ -665,7 +662,10 @@
       "retrack": "Follow again",
       "untracked": "Not followed ({{count}})",
       "readError": "Cannot read .skill-sources.json: {{error}}"
-    }
+    },
+    "mine": "Mine",
+    "others": "Someone else's",
+    "accountsHint": "Add your accounts in Settings to label each repo as yours or someone else's."
   },
   "install": {
     "title": "Install Skills",
@@ -1000,7 +1000,14 @@
     "trayIconDesc": "Show an icon in the system tray for quick Show and Quit actions.",
     "trayIcon_on": "Show",
     "trayIcon_off": "Hide",
-    "trayIconOffHint": "Tray icon is hidden, so closing the window will quit the app."
+    "trayIconOffHint": "Tray icon is hidden, so closing the window will quit the app.",
+    "myAccounts": {
+      "section": "Git repos",
+      "title": "My accounts",
+      "description": "Your Git accounts and organizations, separated by commas. A repo whose remote is under none of them is labeled as someone else's: its commits are counted as local, and its changes are compared with the author's.",
+      "placeholder": "e.g. my-name, my-org",
+      "saved": "Accounts saved"
+    }
   },
   "closeAction": {
     "title": "Close behavior",

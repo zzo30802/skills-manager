@@ -168,7 +168,7 @@ function SkillDetailPanelContent({
   const compareTab = source
     ? source.change.kind === "not_fetched" ? null : "compare"
     : repoChanges?.author
-      ? repoChanges.trial ? "compare" : "compareRemote"
+      ? repoChanges.others ? "compare" : "compareRemote"
       : null;
   const contentTab: ContentTab =
     (!supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source"))
@@ -473,7 +473,7 @@ function SkillDetailPanelContent({
     body = (
       <RepoChangesBody
         list={mineChanges}
-        hints={[t(repoChanges?.trial ? "mySkills.repoChanges.trialMineHint" : "mySkills.repoChanges.mineHint")]}
+        hints={[t(repoChanges?.others ? "mySkills.repoChanges.othersMineHint" : "mySkills.repoChanges.mineHint")]}
         originalSide={t(source ? "mySkills.repoChanges.sideLastCommit" : "mySkills.repoChanges.sideOriginal")}
         updatedSide={t("mySkills.repoChanges.sideMine")}
       />

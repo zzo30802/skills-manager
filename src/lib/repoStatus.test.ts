@@ -7,7 +7,7 @@ const synced: LibraryRepoStatus = {
   upstream: "origin/main", upstream_gone: false, uncommitted: 0, conflicts: 0,
   unpushed: 0, behind: 0, operation: null, fetched_at: 1, fetch_error: null, error: null,
   missing: false, default_branch: "main", changed_skill_ids: [], used_by: [], used_globally: false,
-  trial: false,
+  others: false,
 };
 const keys = (over: Partial<LibraryRepoStatus>) => repoBadges({ ...synced, ...over }).map((b) => b.key);
 
@@ -53,12 +53,12 @@ describe("repoBadges", () => {
     expect(keys({ branch: "try-x", default_branch: null })).toEqual(["synced"]);
   });
 
-  it("calls a trial clone's commits local, not unpushed", () => {
-    expect(repoBadges({ ...synced, trial: true, unpushed: 2, uncommitted: 1 })).toEqual([
+  it("calls the commits in someone else's clone local, not unpushed", () => {
+    expect(repoBadges({ ...synced, others: true, unpushed: 2, uncommitted: 1 })).toEqual([
       { key: "uncommitted", count: 1, tone: "warn" },
       { key: "localCommits", count: 2, tone: "muted" },
     ]);
-    expect(keys({ trial: true })).toEqual(["synced"]);
+    expect(keys({ others: true })).toEqual(["synced"]);
   });
 
   it("says nothing about a clone gone from the library: the page does", () => {
@@ -82,10 +82,10 @@ describe("needsAction", () => {
     }
   });
 
-  it("does not count a trial clone's local commits, only what else it needs", () => {
-    expect(needsAction({ ...synced, trial: true, unpushed: 3 })).toBe(false);
+  it("does not count local commits in someone else's clone, only what else it needs", () => {
+    expect(needsAction({ ...synced, others: true, unpushed: 3 })).toBe(false);
     for (const over of [{ uncommitted: 1 }, { behind: 1 }, { conflicts: 1 }]) {
-      expect(needsAction({ ...synced, trial: true, unpushed: 3, ...over }), JSON.stringify(over)).toBe(true);
+      expect(needsAction({ ...synced, others: true, unpushed: 3, ...over }), JSON.stringify(over)).toBe(true);
     }
   });
 

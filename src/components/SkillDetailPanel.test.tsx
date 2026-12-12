@@ -348,7 +348,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
   });
   const changes = (over: Partial<api.RepoSkillChanges>): api.RepoSkillChanges => ({
     mine: list([]),
-    trial: false,
+    others: false,
     author: null,
     source: null,
     ...over,
@@ -376,10 +376,10 @@ describe("SkillDetailPanel for a Git project skill", () => {
     );
   });
 
-  it("in a trial clone, says my changes count from the author's original, commits included", async () => {
+  it("in someone else's clone, says my changes count from the author's original, commits included", async () => {
     vi.mocked(api.getRepoSkillChanges).mockResolvedValueOnce(changes({
       mine: list(["rules/a.md"]),
-      trial: true,
+      others: true,
       author: { ...list([]), upstream: "origin/main", fetched_at: null },
     }));
     await render(true, repoSkill);
@@ -387,7 +387,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
     const diff = document.body.querySelector<HTMLElement>("[data-testid=diff]")!;
     expect(diff.dataset.sides).toBe("mySkills.repoChanges.sideOriginal|mySkills.repoChanges.sideMine");
     expect(document.body.querySelector("[data-testid=repo-changes-hint]")?.textContent).toBe(
-      "mySkills.repoChanges.trialMineHint"
+      "mySkills.repoChanges.othersMineHint"
     );
   });
 
@@ -531,7 +531,7 @@ describe("SkillDetailPanel for a Git project skill", () => {
     const upstream = { ...list([]), upstream: "origin/main", fetched_at: null };
     vi.mocked(api.getRepoSkillChanges)
       .mockResolvedValueOnce(changes({ author: upstream }))
-      .mockResolvedValueOnce(changes({ author: upstream, trial: true }))
+      .mockResolvedValueOnce(changes({ author: upstream, others: true }))
       .mockResolvedValueOnce(changes({ author: null }));
     await render(true, repoSkill);
     await act(async () => tab("mySkills.docTabs.compareRemote").click());

@@ -1225,10 +1225,6 @@ struct KnownRepo {
     /// See [`RepoInfo::skipped`], as of the last scan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<String>,
-    /// Marked by the user as someone else's repository being tried out: its
-    /// commits stay local (see [`set_trial`]). Kept across scans and relinks.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    trial: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1270,19 +1266,13 @@ fn remember_repos(found: &[RepoInfo]) -> Result<()> {
             branch: info.branch.clone(),
             root_commit: info.root_commit.clone(),
             skipped: info.skipped.clone(),
-            trial: false,
         };
         let key = sync_metadata::path_key(&info.rel_path);
         match repos
             .iter_mut()
             .find(|r| sync_metadata::path_key(&r.rel_path) == key)
         {
-            Some(known) => {
-                *known = KnownRepo {
-                    trial: known.trial,
-                    ..entry
-                }
-            }
+            Some(known) => *known = entry,
             None => repos.push(entry),
         }
     }
@@ -1314,8 +1304,6 @@ pub struct LibraryRepo {
     /// Skill folders left out of the library, relative to the clone: see
     /// [`RepoInfo::skipped`]. Folders with a record are not listed.
     pub skipped: Vec<String>,
-    /// See [`set_trial`].
-    pub trial: bool,
 }
 
 /// Whether two clones are the same repository: by first commit when both
@@ -1360,50 +1348,81 @@ pub fn list_repos() -> Vec<LibraryRepo> {
                 missing,
                 relink_candidates,
                 skipped: r.skipped.clone(),
-                trial: r.trial,
             }
         })
         .collect()
 }
 
-/// Whether the clone at `rel_path` is marked as being tried out.
-pub fn is_trial(rel_path: &str) -> bool {
-    let key = sync_metadata::path_key(rel_path);
-    read_known_repos()
-        .repos
-        .iter()
-        .any(|r| r.trial && sync_metadata::path_key(&r.rel_path) == key)
-}
+/// The setting that lists the user's own accounts, separated by commas or
+/// spaces: a clone whose remote belongs to none of them is someone else's.
+pub const MY_GIT_ACCOUNTS_KEY: &str = "my_git_accounts";
 
-fn write_trial(rel_path: &str, trial: bool) -> Result<bool> {
-    let mut file = read_known_repos();
-    let key = sync_metadata::path_key(rel_path);
-    let Some(known) = file
-        .repos
-        .iter_mut()
-        .find(|r| sync_metadata::path_key(&r.rel_path) == key)
-    else {
-        return Ok(false);
-    };
-    if known.trial != trial {
-        known.trial = trial;
-        file.schema_version = KNOWN_REPOS_SCHEMA_VERSION;
-        write_known_repos(&file)?;
+/// The user's own accounts (and organizations), lowercase, from
+/// [`MY_GIT_ACCOUNTS_KEY`]. Empty when not set.
+pub fn my_accounts(store: &SkillStore) -> Vec<String> {
+    let raw = store
+        .get_setting(MY_GIT_ACCOUNTS_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let mut accounts: Vec<String> = Vec::new();
+    for account in raw.split(|c: char| c == ',' || c.is_whitespace()) {
+        let account = account.trim().trim_start_matches('@').to_lowercase();
+        if !account.is_empty() && !accounts.contains(&account) {
+            accounts.push(account);
+        }
     }
-    Ok(true)
+    accounts
 }
 
-/// Mark the clone at `rel_path` as someone else's repository being tried
-/// out, or no longer. Only the app's list changes; nothing in the clone.
-pub fn set_trial(rel_path: &str, trial: bool) -> Result<(), AppError> {
-    let _lock = RepoLock::acquire_foreground("mark library repository").map_err(AppError::io)?;
-    if write_trial(rel_path, trial).map_err(AppError::io)? {
-        Ok(())
+/// The account or organization a remote URL belongs to, lowercase: the first
+/// part of its path, as in `git@github.com:owner/repo.git`,
+/// `ssh://git@host:22/owner/repo` or `https://user:token@host/owner/repo`.
+/// `None` for a local path or `file://` URL.
+pub fn remote_owner(url: &str) -> Option<String> {
+    let url = url.trim();
+    let path = if let Some((scheme, rest)) = url.split_once("://") {
+        if scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        let (_authority, path) = rest.split_once('/')?;
+        path
     } else {
-        Err(AppError::not_found(format!(
-            "'{rel_path}' is not a known repository"
-        )))
+        // scp-like `[user@]host:path`; a local path has no colon before its
+        // first slash.
+        let (host, path) = url.split_once(':')?;
+        if host.is_empty() || host.contains('/') {
+            return None;
+        }
+        path
+    };
+    path.split('/')
+        .map(|part| part.trim_start_matches('~'))
+        .find(|part| !part.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Whether a clone with remote `origin_url` is someone else's repository for
+/// a user whose own accounts are `accounts`. Without accounts set, without a
+/// remote, or with a remote that names no account, it is the user's.
+pub fn is_others(origin_url: Option<&str>, accounts: &[String]) -> bool {
+    if accounts.is_empty() {
+        return false;
     }
+    origin_url
+        .and_then(remote_owner)
+        .is_some_and(|owner| !accounts.contains(&owner))
+}
+
+/// [`is_others`] for the clone at `rel_path`, by its remote as last scanned.
+pub fn is_others_repo(store: &SkillStore, rel_path: &str) -> bool {
+    let key = sync_metadata::path_key(rel_path);
+    let origin = read_known_repos()
+        .repos
+        .into_iter()
+        .find(|r| sync_metadata::path_key(&r.rel_path) == key)
+        .and_then(|r| r.origin_url);
+    is_others(origin.as_deref(), &my_accounts(store))
 }
 
 /// A known clone that is no longer on disk, by its relative path.
@@ -1563,7 +1582,6 @@ pub fn relink_repo(
         branch: info.branch.clone(),
         root_commit: info.root_commit.clone(),
         skipped: Vec::new(),
-        trial: false,
     };
     match same_repository(&old, &new) {
         Some(true) => {}
@@ -1628,9 +1646,6 @@ pub fn relink_repo(
     }
     drop_known_repo(&old.rel_path).map_err(AppError::io)?;
     remember_repos(std::slice::from_ref(&info)).map_err(AppError::io)?;
-    if old.trial {
-        write_trial(&info.rel_path, true).map_err(AppError::io)?;
-    }
     sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::io)?;
     store.log_audit(
         AuditDraft::new("relink")
@@ -2447,7 +2462,6 @@ mod tests {
                 missing: false,
                 relink_candidates: Vec::new(),
                 skipped: Vec::new(),
-                trial: false,
             }]
         );
         assert!(
@@ -3008,46 +3022,73 @@ mod tests {
     }
 
     #[test]
-    fn a_trial_mark_lasts_across_scans_and_relinks_until_forgotten() {
+    fn the_owner_of_a_remote_is_the_first_part_of_its_path() {
+        for (url, owner) in [
+            (
+                "git@github.com:zzo30802/general-skills.git",
+                Some("zzo30802"),
+            ),
+            (
+                "https://github.com/Waterball-Software-Academy/skillevol",
+                Some("waterball-software-academy"),
+            ),
+            ("https://user:token@github.com/Me/repo.git", Some("me")),
+            ("ssh://git@host.test:2222/team/repo.git", Some("team")),
+            ("ssh://host.test/~alice/repo", Some("alice")),
+            ("http://host.test//double/repo", Some("double")),
+            ("file:///Users/me/repo", None),
+            ("/Users/me/repo", None),
+            ("/Users/me/a:b/repo", None),
+            ("../repo", None),
+            ("https://host.test", None),
+        ] {
+            assert_eq!(remote_owner(url).as_deref(), owner, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_clone_is_someone_elses_when_its_remote_names_none_of_my_accounts() {
+        let mine = vec!["zzo30802".to_string(), "my-org".to_string()];
+        assert!(!is_others(
+            Some("git@github.com:ZZO30802/general-skills.git"),
+            &mine
+        ));
+        assert!(!is_others(Some("https://github.com/my-org/skills"), &mine));
+        assert!(is_others(
+            Some("https://github.com/Waterball-Software-Academy/skillevol"),
+            &mine
+        ));
+        // No remote, or one without an account: mine.
+        assert!(!is_others(None, &mine));
+        assert!(!is_others(Some("/Users/me/repo"), &mine));
+        // Accounts not set: every clone is treated as mine, as before.
+        assert!(!is_others(Some("https://github.com/someone/else"), &[]));
+    }
+
+    #[test]
+    fn my_accounts_come_from_the_setting_in_any_separator_and_case() {
         let lib = Library::new();
-        let (ios, _skill, _id) = recorded_repo_skill(&lib);
-        let trial_of = |rel: &str| {
-            list_repos()
-                .into_iter()
-                .find(|r| r.rel_path == rel)
-                .unwrap()
-                .trial
-        };
-        assert!(!trial_of("skills-ios"));
-        let err = set_trial("nowhere", true).unwrap_err();
-        assert!(err.message.contains("not a known repository"), "{err}");
+        assert!(my_accounts(&lib.store).is_empty());
+        lib.store
+            .set_setting(MY_GIT_ACCOUNTS_KEY, " ZZO30802, @my-org  my-org\nthird,, ")
+            .unwrap();
+        assert_eq!(my_accounts(&lib.store), vec!["zzo30802", "my-org", "third"]);
+    }
 
-        set_trial("skills-ios", true).unwrap();
+    #[test]
+    fn whether_a_clone_is_someone_elses_follows_its_scanned_remote() {
+        let lib = Library::new();
+        let mine = clone_at("mine", Some("git@github.com:me/mine.git"));
+        commit(&mine, "x.txt");
+        let theirs = clone_at("theirs", Some("https://github.com/them/theirs.git"));
+        commit(&theirs, "x.txt");
         sync_repo_skills_unlocked(&lib.store).unwrap();
-        assert!(trial_of("skills-ios"));
-        assert!(is_trial("skills-ios"));
-        let other = clone_at("other", None);
-        commit(&other, "x.txt");
-        sync_repo_skills_unlocked(&lib.store).unwrap();
-        assert!(!trial_of("other"));
-        assert!(!is_trial("other"));
+        assert!(!is_others_repo(&lib.store, "theirs"), "no accounts set");
 
-        let renamed = central_repo::skills_dir().join("ios-renamed");
-        fs::rename(&ios, &renamed).unwrap();
-        sync_repo_skills_unlocked(&lib.store).unwrap();
-        relink_repo(&lib.store, "skills-ios", "ios-renamed").unwrap();
-        assert!(trial_of("ios-renamed"));
-
-        set_trial("ios-renamed", false).unwrap();
-        assert!(!is_trial("ios-renamed"));
-        set_trial("ios-renamed", true).unwrap();
-        let away = lib.base.join("away");
-        fs::rename(&renamed, &away).unwrap();
-        sync_repo_skills_unlocked(&lib.store).unwrap();
-        forget_repo(&lib.store, "ios-renamed").unwrap();
-        fs::rename(&away, &renamed).unwrap();
-        sync_repo_skills_unlocked(&lib.store).unwrap();
-        assert!(!trial_of("ios-renamed"), "a forgotten clone starts over");
+        lib.store.set_setting(MY_GIT_ACCOUNTS_KEY, "me").unwrap();
+        assert!(!is_others_repo(&lib.store, "mine"));
+        assert!(is_others_repo(&lib.store, "theirs"));
+        assert!(!is_others_repo(&lib.store, "nowhere"));
     }
 
     #[test]

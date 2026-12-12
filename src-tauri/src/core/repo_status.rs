@@ -56,9 +56,10 @@ pub struct RepoStatus {
     /// deployed, by name, and whether one is deployed to an agent globally.
     pub used_by: Vec<String>,
     pub used_globally: bool,
-    /// Marked as someone else's repository being tried out: its commits stay
-    /// local, so `unpushed` is nothing to do.
-    pub trial: bool,
+    /// Someone else's repository (see [`repo_library::is_others`]): the
+    /// user tries it out and does not push to it, so its commits stay local
+    /// and `unpushed` is nothing to do.
+    pub others: bool,
     /// Paths with changes not committed, relative to the clone; an untracked
     /// folder ends in `/`.
     #[serde(skip)]
@@ -315,6 +316,7 @@ pub fn list_status(store: &SkillStore) -> Vec<RepoStatus> {
     let library = central_repo::skills_dir();
     let mut fetches = repo_fetch::read_state(store);
     let skills = store.get_all_skills().unwrap_or_default();
+    let accounts = repo_library::my_accounts(store);
     repo_library::list_repos()
         .into_iter()
         .map(|repo| {
@@ -327,7 +329,7 @@ pub fn list_status(store: &SkillStore) -> Vec<RepoStatus> {
             }
             let root = library.join(&repo.rel_path);
             let mut status = read_status(&root, &repo.rel_path);
-            status.trial = repo.trial;
+            status.others = repo_library::is_others(repo.origin_url.as_deref(), &accounts);
             if let Some(fetch) = fetches.remove(&repo.rel_path).filter(|_| status.has_remote) {
                 status.fetched_at = fetch.succeeded_at;
                 status.fetch_error = fetch.error;
@@ -740,13 +742,36 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_marked_as_tried_out_says_so() {
+    fn a_clone_whose_remote_names_none_of_my_accounts_is_someone_elses() {
         let lib = Library::new();
-        lib.clone("ios", &["review"]);
-        lib.clone("android", &["compose"]);
-        repo_library::set_trial("ios", true).unwrap();
-        assert!(lib.status("ios").trial);
-        assert!(!lib.status("android").trial);
+        let ios = lib.clone("ios", &["review"]);
+        let android = lib.clone("android", &["compose"]);
+        run(
+            &ios,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/them/ios.git",
+            ],
+        );
+        run(
+            &android,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:Me/android.git",
+            ],
+        );
+        lib.scan();
+        assert!(!lib.status("ios").others, "no accounts set");
+
+        lib.store
+            .set_setting(repo_library::MY_GIT_ACCOUNTS_KEY, "me")
+            .unwrap();
+        assert!(lib.status("ios").others);
+        assert!(!lib.status("android").others);
     }
 
     #[test]

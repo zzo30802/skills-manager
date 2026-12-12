@@ -530,7 +530,7 @@
     },
     "repoChanges": {
       "mineHint": "還沒提交。在終端機執行 git checkout、git pull 可能蓋掉或丟掉這些修改。",
-      "trialMineHint": "和作者原版比：本機 commit 和還沒提交的都算。",
+      "othersMineHint": "和作者原版比：本機 commit 和還沒提交的都算。",
       "authorHint": "{{upstream}} 在你的版本之後的修改。上次 fetch：{{time}}。",
       "authorAlsoMine": "你也有修改，先別在終端機執行 git pull。",
       "neverFetched": "從未",
@@ -599,9 +599,6 @@
     "detached": "detached",
     "missing": "遺失",
     "forget": "忘記",
-    "trial": "試用中",
-    "markTrial": "標為試用中",
-    "trialHint": "試用別人的 repo：commit 只留在這台電腦，不推送。再按一下取消。",
     "ignoredTitle": "已移除的 Skill",
     "ignoredGone": "找不到資料夾",
     "unignore": "還原",
@@ -665,7 +662,10 @@
       "retrack": "恢復追蹤",
       "untracked": "不再追蹤（{{count}}）",
       "readError": "無法讀取 .skill-sources.json：{{error}}"
-    }
+    },
+    "mine": "我的",
+    "others": "別人的",
+    "accountsHint": "到「設定」填你的帳號，就會標出每個 repo 是我的還是別人的。"
   },
   "install": {
     "title": "安裝 Skill",
@@ -1000,7 +1000,14 @@
     "trayIconDesc": "在系統匣中顯示圖示，方便快速顯示或結束應用程式。",
     "trayIcon_on": "顯示",
     "trayIcon_off": "隱藏",
-    "trayIconOffHint": "系統匣圖示已隱藏，關閉視窗時會直接結束應用程式。"
+    "trayIconOffHint": "系統匣圖示已隱藏，關閉視窗時會直接結束應用程式。",
+    "myAccounts": {
+      "section": "Git Repo",
+      "title": "我的帳號",
+      "description": "你的 Git 帳號和組織，用逗號分開。遠端不在這些帳號底下的 repo 會標成「別人的」：本機 commit 只算在本機，「我的修改」從作者原版算起。",
+      "placeholder": "例如 my-name, my-org",
+      "saved": "已儲存帳號"
+    }
   },
   "closeAction": {
     "title": "關閉行為",
