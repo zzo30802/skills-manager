@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSkillRows, renderedSkillIds } from "./skillRows";
+import { buildSkillRows, folderKey, renderedSkillIds, type SkillListRow } from "./skillRows";
 import { countHiddenSelected } from "./selectionVisibility";
 import type { SkillSourceGroup } from "./skillSource";
 import type { ManagedSkill } from "./tauri";
@@ -81,6 +81,72 @@ describe("buildSkillRows", () => {
   it("keeps the header collapsible when nothing is being searched", () => {
     const headers = build([repoA, repoB]).filter((row) => row.kind === "group");
     expect(headers.every((row) => row.kind === "group" && row.collapsible)).toBe(true);
+  });
+});
+
+describe("folders inside a Git repo", () => {
+  const inFolder = (id: string, folder: string): ManagedSkill => ({
+    ...skill(id),
+    source_type: "repo",
+    repo_folder: folder,
+  });
+  const repo = (key: string, skills: ManagedSkill[]): SkillSourceGroup => ({
+    key,
+    label: key,
+    kind: "path",
+    count: skills.length,
+    skills,
+  });
+  const headers = (rows: SkillListRow[]) =>
+    rows.flatMap((row) =>
+      row.kind === "group" ? [`${"  ".repeat(row.depth)}${row.label} ${row.skills.length}`] : []
+    );
+  const general = repo("general", [inFolder("cli", "skillevol"), inFolder("evals", "skillevol")]);
+
+  it("puts a folder under its repo, and opening the repo shows the skills of its only folder", () => {
+    const rows = build([general], { general: true });
+    expect(headers(rows)).toEqual(["general 2", "  skillevol 2"]);
+    expect(renderedSkillIds(rows)).toEqual(["cli", "evals"]);
+  });
+
+  it("nests each folder level, folders by name before the skills beside them", () => {
+    const mine = repo("mine", [
+      inFolder("top", ""),
+      inFolder("review", "ios/review"),
+      inFolder("basics", "ios"),
+      inFolder("lint", "android"),
+      inFolder("format", "android"),
+    ]);
+    const open = { mine: true, [folderKey("mine", "ios")]: true, [folderKey("mine", "android")]: true };
+    const rows = build([mine], open);
+    expect(headers(rows)).toEqual(["mine 5", "  android 2", "  ios 2", "    review 1"]);
+    expect(renderedSkillIds(rows)).toEqual(["lint", "format", "review", "basics", "top"]);
+  });
+
+  it("makes one row of a folder that only holds one folder", () => {
+    const sim = repo("sim", [inFolder("ios-simulator-skill", "ios-simulator-skill/skills")]);
+    const rows = build([sim]);
+    expect(headers(rows)).toEqual(["sim 1", "  ios-simulator-skill/skills 1"]);
+    expect(renderedSkillIds(rows)).toEqual(["ios-simulator-skill"]);
+    const folder = rows[1];
+    expect(folder.kind === "group" && folder.key).toBe(folderKey("sim", "ios-simulator-skill/skills"));
+  });
+
+  it("collapses a folder of several skills beside others until opened, and remembers each folder", () => {
+    const mine = repo("mine", [inFolder("a", "ios"), inFolder("b", "ios"), inFolder("c", "android"), inFolder("d", "android")]);
+    expect(renderedSkillIds(build([mine], { mine: true }))).toEqual([]);
+    expect(renderedSkillIds(build([mine], { mine: true, [folderKey("mine", "ios")]: true }))).toEqual(["a", "b"]);
+    expect(renderedSkillIds(build([mine], { mine: true, [folderKey("mine", "android")]: false }))).toEqual([]);
+  });
+
+  it("opens every folder during a search", () => {
+    const mine = repo("mine", [inFolder("a", "ios"), inFolder("b", "ios"), inFolder("c", "android"), inFolder("d", "android")]);
+    expect(renderedSkillIds(build([mine], {}, true))).toEqual(["c", "d", "a", "b"]);
+  });
+
+  it("keeps other sources one level", () => {
+    const rows = build([repoA], { "repo:a": true });
+    expect(headers(rows)).toEqual(["repo:a 2"]);
   });
 });
 

@@ -229,6 +229,9 @@ pub struct ManagedSkillDto {
     /// For a Git repo skill moved into another clone: the copy, relative to
     /// the skills directory.
     pub moved_to: Option<String>,
+    /// For a Git repo skill: the folders it sits in inside its clone, less a
+    /// standard folder (`ios` for `skills/ios/review`); empty at the top.
+    pub repo_folder: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -2718,8 +2721,11 @@ fn managed_skill_to_dto(
         .or(skill.description);
 
     let moved_to = moved.get(&skill.id).cloned();
+    let repo_folder = (skill.source_type == repo_library::SOURCE_TYPE_REPO)
+        .then(|| repo_library::skill_folder(skill.source_subpath.as_deref().unwrap_or("")));
     ManagedSkillDto {
         moved_to,
+        repo_folder,
         id: skill.id,
         name: skill.name,
         description,
@@ -6178,6 +6184,26 @@ mod tests {
         record.source_subpath = Some("swiftui-review".to_string());
         repo.store.insert_skill(&record).unwrap();
         (clone, dir, record)
+    }
+
+    #[test]
+    fn a_git_repo_skill_lists_the_folder_it_sits_in() {
+        let repo = test_repo();
+        let dir = central_repo::skills_dir().join("mine/skills/ios/review");
+        fs::create_dir_all(&dir).unwrap();
+        let mut record = sample_skill("in-repo", "review", &dir);
+        record.source_type = repo_library::SOURCE_TYPE_REPO.to_string();
+        record.source_subpath = Some("skills/ios/review".to_string());
+        repo.store.insert_skill(&record).unwrap();
+        let copy = central_repo::skills_dir().join("review-copy");
+        fs::create_dir_all(&copy).unwrap();
+        let mut other = sample_skill("copied", "review-copy", &copy);
+        other.source_subpath = Some("skills/ios/review".to_string());
+        repo.store.insert_skill(&other).unwrap();
+
+        let listed = |id: &str| managed_skill_by_id(&repo.store, id).unwrap().repo_folder;
+        assert_eq!(listed("in-repo").as_deref(), Some("ios"));
+        assert_eq!(listed("copied"), None);
     }
 
     fn assert_untouched(clone: &Path, dir: &Path) {

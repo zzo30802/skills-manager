@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MySkills } from "./MySkills";
 import type { LibraryRepoStatus, ManagedSkill, RepoSourceUpdates, TrackedSkill } from "../lib/tauri";
 
-const view = vi.hoisted(() => ({ mode: "grid" }));
+const view = vi.hoisted(() => ({ mode: "grid", grouped: false }));
 const app = vi.hoisted(() => ({
   managedSkills: [] as ManagedSkill[],
   repoStatuses: [] as Partial<LibraryRepoStatus>[],
@@ -27,7 +27,7 @@ vi.mock("../lib/tauri", () =>
   })
 );
 vi.mock("../hooks/useSkillViewMode", () => ({
-  useSkillViewMode: () => [view.mode, vi.fn(), false, vi.fn()],
+  useSkillViewMode: () => [view.mode, vi.fn(), view.grouped, vi.fn()],
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("react-i18next", () => {
@@ -73,6 +73,7 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   tauri.deleteManagedSkills.mockReset();
+  view.grouped = false;
   app.managedSkills = [skill("edited"), skill("clean")];
   app.repoStatuses = [{ rel_path: "ios", changed_skill_ids: ["edited"] }];
   app.sourceUpdates = [];
@@ -274,6 +275,35 @@ describe("MySkills", () => {
     )!;
     await act(async () => confirm.click());
     expect(tauri.deleteManagedSkills).toHaveBeenCalledWith(["own"]);
+  });
+
+  it.each(["grid", "list"])("lists a repo's folders under it when grouped by source, in the %s view", async (mode) => {
+    view.mode = mode;
+    view.grouped = true;
+    const inSkillevol = (id: string): ManagedSkill => ({
+      ...skill(id),
+      central_path: `/lib/skills/general/skillevol/${id}`,
+      source_subpath: `skillevol/${id}`,
+      repo_folder: "skillevol",
+    });
+    app.managedSkills = [inSkillevol("cli"), inSkillevol("evals")];
+    app.repoStatuses = [];
+    await render();
+    const headers = () =>
+      [...container.querySelectorAll<HTMLElement>("[data-testid='source-header']")].map((el) => ({
+        text: el.textContent,
+        indent: el.style.paddingLeft,
+      }));
+    expect(headers()).toEqual([{ text: "general2", indent: "" }]);
+
+    const general = container.querySelector<HTMLButtonElement>("[data-testid='source-header'] button")!;
+    await act(async () => general.click());
+    expect(headers()).toEqual([
+      { text: "general2", indent: "" },
+      { text: "skillevol2", indent: "16px" },
+    ]);
+    expect(container.textContent).toContain("cli");
+    expect(container.textContent).toContain("evals");
   });
 
   it("offers moving the selected Git repo skills that were not moved yet", async () => {

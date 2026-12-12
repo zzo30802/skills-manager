@@ -42,6 +42,11 @@ export interface ManagedSkill {
   tags: string[];
   /** A Git repo skill moved into another clone: the copy, relative to the library. */
   moved_to?: string | null;
+  /**
+   * A Git repo skill's folders inside its clone, less a standard folder
+   * (`ios` for `skills/ios/review`); empty at the top. Unset for other skills.
+   */
+  repo_folder?: string | null;
 }
 
 export interface SkillTarget {

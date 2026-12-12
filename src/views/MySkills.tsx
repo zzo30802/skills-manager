@@ -1606,7 +1606,7 @@ export function MySkills() {
           >
           {sourceRows.map((row) => {
             if (row.kind === "group") {
-              const label = row.group.label || t("mySkills.sourcePicker.unknownSource");
+              const label = row.label || t("mySkills.sourcePicker.unknownSource");
               const header = (
                 <>
                   {row.expanded ? (
@@ -1616,37 +1616,38 @@ export function MySkills() {
                   )}
                   <span className="truncate">{label}</span>
                   <span className="shrink-0 text-[11px] font-medium text-faint">
-                    {row.group.count}
+                    {row.skills.length}
                   </span>
                 </>
               );
-              const layout = cn(
-                "flex items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-[12px] font-semibold text-muted",
-                viewMode === "grid" && "col-span-full"
-              );
-
-              // A search forces every source open, so folding is not available
-              // and a toggle would be a button that cannot do anything. It is a
-              // plain row until the query is cleared.
-              if (!row.collapsible) {
-                return (
-                  <div key={`group-${row.group.key}`} className={layout}>
-                    {header}
-                  </div>
-                );
-              }
+              const layout =
+                "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-[12px] font-semibold text-muted";
 
               return (
-                <button
-                  key={`group-${row.group.key}`}
-                  onClick={() =>
-                    setGroupOpen((prev) => ({ ...prev, [row.group.key]: !row.expanded }))
-                  }
-                  aria-expanded={row.expanded}
-                  className={cn(layout, "transition-colors hover:bg-surface-hover hover:text-secondary")}
+                <div
+                  key={`group-${row.key}`}
+                  data-testid="source-header"
+                  className={cn("flex items-center gap-2", viewMode === "grid" && "col-span-full")}
+                  // A folder sits under its repo, one step in per level.
+                  style={row.depth > 0 ? { paddingLeft: `${row.depth * 16}px` } : undefined}
                 >
-                  {header}
-                </button>
+                  {/* A search forces every source open, so folding is not
+                      available and a toggle would be a button that cannot do
+                      anything. It is a plain row until the query is cleared. */}
+                  {row.collapsible ? (
+                    <button
+                      onClick={() =>
+                        setGroupOpen((prev) => ({ ...prev, [row.key]: !row.expanded }))
+                      }
+                      aria-expanded={row.expanded}
+                      className={cn(layout, "transition-colors hover:bg-surface-hover hover:text-secondary")}
+                    >
+                      {header}
+                    </button>
+                  ) : (
+                    <div className={layout}>{header}</div>
+                  )}
+                </div>
               );
             }
 

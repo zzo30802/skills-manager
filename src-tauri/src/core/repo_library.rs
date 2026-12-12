@@ -190,6 +190,27 @@ fn standard_skill_dirs() -> Vec<String> {
     dirs
 }
 
+/// The folders a Git project skill sits in inside its clone, for grouping
+/// the library: the parent of `subpath` (the skill's path in the clone), less
+/// a standard folder it starts with, so `skills/ios/review` is in `ios`.
+/// Empty for a skill directly in the clone's root or in a standard folder,
+/// and for a clone that is itself the skill.
+pub fn skill_folder(subpath: &str) -> String {
+    let parts: Vec<&str> = subpath.split('/').filter(|part| !part.is_empty()).collect();
+    let Some((_, parents)) = parts.split_last() else {
+        return String::new();
+    };
+    // The longest one: `skills/.curated` rather than `skills`.
+    let standard = standard_skill_dirs()
+        .iter()
+        .map(|dir| dir.split('/').collect::<Vec<_>>())
+        .filter(|dir| parents.starts_with(dir))
+        .map(|dir| dir.len())
+        .max()
+        .unwrap_or(0);
+    parents[standard..].join("/")
+}
+
 /// The skill folders in the standard folders of the clone at `root`. A
 /// standard folder that is a link counts once, by where it points, and only
 /// when that is inside the clone. A link into part of another standard
@@ -2859,6 +2880,26 @@ mod tests {
             (record.id.as_str(), record.status.as_str()),
             (id.as_str(), STATUS_OK)
         );
+    }
+
+    #[test]
+    fn a_skill_is_in_the_folders_between_its_clone_and_it_less_a_standard_folder() {
+        for (subpath, folder) in [
+            ("skillevol/skillevol-cli", "skillevol"),
+            ("skills/ios/review", "ios"),
+            ("skills/.curated/ios/review", "ios"),
+            (".agents/skills/helper", ""),
+            (".claude/skills/team/helper", "team"),
+            (
+                "ios-simulator-skill/skills/ios-simulator-skill",
+                "ios-simulator-skill/skills",
+            ),
+            ("skillsets/x/review", "skillsets/x"),
+            ("review", ""),
+            ("", ""),
+        ] {
+            assert_eq!(skill_folder(subpath), folder, "{subpath}");
+        }
     }
 
     #[test]
