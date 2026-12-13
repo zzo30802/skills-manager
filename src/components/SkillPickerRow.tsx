@@ -14,6 +14,8 @@ interface Props {
   selected: boolean;
   onToggle: (e: MouseEvent<HTMLDivElement>) => void;
   busy?: boolean;
+  /** For a conflict: where the library skill holding the folder sits. */
+  conflictWith?: string;
 }
 
 export function SkillPickerRow({
@@ -24,6 +26,7 @@ export function SkillPickerRow({
   selected,
   onToggle,
   busy,
+  conflictWith,
 }: Props) {
   const { t } = useTranslation();
   const selectable = status === "available" && !busy;
@@ -37,7 +40,9 @@ export function SkillPickerRow({
 
   const tooltip =
     status === "conflict"
-      ? t("addFromLibrary.tooltip.conflict")
+      ? conflictWith
+        ? t("addFromLibrary.tooltip.conflictWith", { other: conflictWith })
+        : t("addFromLibrary.tooltip.conflict")
       : status === "installed"
         ? t("addFromLibrary.tooltip.installed")
         : status === "unavailable"

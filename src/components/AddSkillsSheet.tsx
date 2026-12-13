@@ -18,10 +18,12 @@ import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { countHiddenSelected } from "../lib/selectionVisibility";
 import {
   classifySkill,
+  conflictHolder,
   targetsToInstall,
   type PickerContext,
   type ProjectPickerContext,
 } from "../lib/skillPickerStatus";
+import { skillPlace } from "../lib/repoSkill";
 import {
   UNTAGGED_FILTER,
 } from "../lib/skillTags";
@@ -678,11 +680,14 @@ function AddSkillsSheetBody({ onClose, target, managedSkills: library, onInstall
             <div className="divide-y divide-border-subtle">
               {ordered.map((skill, index) => {
                 const status = classifySkill(skill, ctx);
+                const holder =
+                  status === "conflict" ? conflictHolder(skill, ctx, managedSkills) : undefined;
                 return (
                   <SkillPickerRow
                     key={skill.id}
                     skill={skill}
                     status={status}
+                    conflictWith={holder ? skillPlace(holder) : undefined}
                     allTags={allTags}
                     sourceLabel={sourceLabel(skill.source_type)}
                     selected={selectedIds.has(skill.id)}

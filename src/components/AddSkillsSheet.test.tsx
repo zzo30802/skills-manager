@@ -138,6 +138,42 @@ describe("AddSkillsSheet", () => {
     expect(document.body.textContent).toContain('addFromLibrary.selectedCount{"count":1}');
   });
 
+  it("names the library skill that already holds a conflicting folder in the project", async () => {
+    const inClone = (id: string, clone: string): ManagedSkill => ({
+      ...repoSkill(id, "tdd"),
+      central_path: `/lib/skills/${clone}/.agents/skills/tdd`,
+    });
+    const library = [inClone("a", "clone-a"), inClone("b", "clone-b"), repoSkill("other", "other")];
+    api.slugifySkillNames.mockImplementation(async (names: string[]) => names);
+    await act(async () =>
+      root.render(
+        <AddSkillsSheet
+          open
+          onClose={() => {}}
+          target={{
+            kind: "project",
+            projectId: "p",
+            projectName: "P",
+            exportTargets: [
+              { key: "claude_code", display_name: "Claude Code", enabled: true, installed: true, is_custom: false },
+            ],
+            projectSkillDirNamesByAgent: { claude_code: ["tdd", "mine"] },
+            projectCenterSkillIdsByAgent: { claude_code: ["a"] },
+            initialSelectedAgents: ["claude_code"],
+            onPersistLastUsed: () => {},
+          }}
+          managedSkills={library}
+          onInstalled={() => {}}
+        />
+      )
+    );
+    const titles = [...document.body.querySelectorAll<HTMLElement>("[title]")].map((el) => el.title);
+    expect(titles).toContain(
+      `addFromLibrary.tooltip.conflictWith${JSON.stringify({ other: "clone-a/.agents/skills/tdd" })}`
+    );
+    expect(titles).not.toContain("addFromLibrary.tooltip.conflict");
+  });
+
   it("does not offer a trial copy moved into the user's repo", async () => {
     const moved = { ...repoSkill("moved", "skillevol-moved"), moved_to: "my-skills/ios/skillevol-moved" };
     await render([], [...skills, moved]);

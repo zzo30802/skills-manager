@@ -46,6 +46,29 @@ export function classifySkill(skill: ManagedSkill, ctx: PickerContext): PickerSt
   return "available";
 }
 
+/**
+ * For a skill in "conflict": the library skill already deployed in the
+ * project under the same folder name for one of the chosen agents, if that
+ * is what is in the way (rather than a folder of the user's own).
+ */
+export function conflictHolder(
+  skill: ManagedSkill,
+  ctx: PickerContext,
+  library: ManagedSkill[],
+): ManagedSkill | undefined {
+  if (ctx.kind !== "project") return undefined;
+  const dirName = ctx.dirNameMap[skill.id]?.toLowerCase();
+  if (!dirName) return undefined;
+  return library.find(
+    (other) =>
+      other.id !== skill.id &&
+      ctx.dirNameMap[other.id]?.toLowerCase() === dirName &&
+      ctx.selectedAgents.some((agent) =>
+        (ctx.projectCenterSkillIdsByAgent[agent] ?? []).includes(other.id),
+      ),
+  );
+}
+
 export function targetsToInstall(
   skill: ManagedSkill,
   ctx: ProjectPickerContext,
