@@ -1166,6 +1166,7 @@ pub fn run() {
             commands::presets::apply_preset_to_default,
             commands::presets::apply_preset_to_coding_agents,
             commands::presets::add_skill_to_preset,
+            commands::presets::replace_skill_in_preset,
             commands::presets::remove_skill_from_preset,
             commands::presets::reorder_presets,
             commands::projects::reorder_projects,

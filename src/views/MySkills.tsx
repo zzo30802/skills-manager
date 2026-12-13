@@ -65,10 +65,13 @@ import {
   isDeletableInApp,
   isRepoMissingSkill,
   isRepoSkill,
+  presetRivals,
   repoFolderName,
   repoLabel,
   sameNamedSkills,
+  skillPlace,
 } from "../lib/repoSkill";
+import { SameNameBadge } from "../components/SameNameBadge";
 import { ChannelPills } from "../components/ChannelPills";
 import { SourcePicker } from "../components/SourcePicker";
 import { TagFilterPills } from "../components/TagFilterPills";
@@ -232,6 +235,13 @@ export function MySkills() {
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
   const [skillToDelete, setSkillToDelete] = useState<ManagedSkill | null>(null);
+  // A skill to put in the viewed preset in place of same-named members.
+  const [pendingReplace, setPendingReplace] = useState<{
+    skill: ManagedSkill;
+    rivals: ManagedSkill[];
+    presetId: string;
+    presetName: string;
+  } | null>(null);
   const [tagInput, setTagInput] = useState("");
 
   const [presetSkillOrder, setPresetSkillOrder] = useState<string[]>([]);
@@ -788,10 +798,24 @@ export function MySkills() {
     if (!viewedPreset) return;
     let count = 0;
     let failed = 0;
+    // One skill per agent folder: a skill whose folder a member, or one added
+    // earlier in this run, already uses is left out and named afterwards.
+    const skipped: string[] = [];
+    const added = new Set<string>();
     for (const skill of targets) {
+      if (enabling) {
+        const clash = (sameNamed.get(skill.id) ?? []).some(
+          (other) => other.preset_ids.includes(viewedPreset.id) || added.has(other.id)
+        );
+        if (clash) {
+          skipped.push(skill.name);
+          continue;
+        }
+      }
       try {
         if (enabling) {
           await api.addSkillToPreset(skill.id, viewedPreset.id);
+          added.add(skill.id);
         } else {
           await api.removeSkillFromPreset(skill.id, viewedPreset.id);
         }
@@ -800,6 +824,12 @@ export function MySkills() {
         failed++;
         // continue with remaining
       }
+    }
+    if (skipped.length > 0) {
+      toast.warning(t("mySkills.repo.batchSameName", {
+        count: skipped.length,
+        names: skipped.join(t("gitRepos.removeAnd")),
+      }));
     }
     if (count > 0) {
       toast.success(enabling
@@ -941,12 +971,33 @@ export function MySkills() {
   const handleTogglePreset = async (skill: ManagedSkill) => {
     if (!viewedPreset) return;
     const enabledInPreset = skill.preset_ids.includes(viewedPreset.id);
-    if (enabledInPreset) {
-      await api.removeSkillFromPreset(skill.id, viewedPreset.id);
-      toast.success(`${skill.name} ${t("mySkills.disabledInPreset")}`);
-    } else {
-      await api.addSkillToPreset(skill.id, viewedPreset.id);
-      toast.success(`${skill.name} ${t("mySkills.enabledInPreset")}`);
+    if (!enabledInPreset) {
+      const rivals = presetRivals(skill, viewedPreset.id, sameNamed);
+      if (rivals.length > 0) {
+        setPendingReplace({ skill, rivals, presetId: viewedPreset.id, presetName: viewedPreset.name });
+        return;
+      }
+    }
+    try {
+      if (enabledInPreset) {
+        await api.removeSkillFromPreset(skill.id, viewedPreset.id);
+        toast.success(`${skill.name} ${t("mySkills.disabledInPreset")}`);
+      } else {
+        await api.addSkillToPreset(skill.id, viewedPreset.id);
+        toast.success(`${skill.name} ${t("mySkills.enabledInPreset")}`);
+      }
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+    }
+    await Promise.all([refreshManagedSkills(), refreshPresets()]);
+  };
+
+  const handleReplaceInPreset = async (skill: ManagedSkill, presetId: string) => {
+    try {
+      await api.replaceSkillInPreset(skill.id, presetId);
+      toast.success(t("mySkills.repo.replaced", { place: skillPlace(skill) }));
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
     }
     await Promise.all([refreshManagedSkills(), refreshPresets()]);
   };
@@ -1311,7 +1362,7 @@ export function MySkills() {
 
   const statusBadge = (
     skill: ManagedSkill
-  ): { label: string; className: string; title?: string } | null => {
+  ): { label: string; className: string; title?: string; others?: ManagedSkill[] } | null => {
     if (skill.moved_to) {
       return {
         label: t("mySkills.moveToRepo.movedBadge", { to: parentPath(skill.moved_to) }),
@@ -1327,6 +1378,29 @@ export function MySkills() {
       };
     }
     const others = sameNamed.get(skill.id);
+    // Two members of the viewed preset share an agent folder: the one that is
+    // not deployed says who holds the folder, or that only one can be.
+    const rivals = viewedPreset && skill.preset_ids.includes(viewedPreset.id)
+      ? presetRivals(skill, viewedPreset.id, sameNamed)
+      : [];
+    if (others && rivals.length > 0 && skill.targets.length === 0) {
+      const holder = rivals.find((other) => other.targets.length > 0);
+      return holder
+        ? {
+            label: t("mySkills.repo.notDeployed"),
+            className: "bg-red-500/10 text-red-600 dark:text-red-300",
+            title: t("mySkills.repo.notDeployedHint", { other: skillPlace(holder) }),
+            others,
+          }
+        : {
+            label: t("mySkills.repo.nameClash"),
+            className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+            title: t("mySkills.repo.nameClashHint", {
+              others: rivals.map(skillPlace).join(", "),
+            }),
+            others,
+          };
+    }
     if (others) {
       return {
         label: t("mySkills.repo.sameName"),
@@ -1334,6 +1408,7 @@ export function MySkills() {
         title: t("mySkills.repo.sameNameHint", {
           others: others.map((other) => other.central_path).join(", "),
         }),
+        others,
       };
     }
     if (skill.update_status === "update_available") {
@@ -1356,6 +1431,13 @@ export function MySkills() {
     }
     return null;
   };
+
+  const sameNameOthers = (others: ManagedSkill[]) =>
+    others.map((other) => ({
+      id: other.id,
+      place: skillPlace(other),
+      inPreset: viewedPreset ? other.preset_ids.includes(viewedPreset.id) : false,
+    }));
 
   return (
     <div className="app-page">
@@ -1836,6 +1918,15 @@ export function MySkills() {
                           </button>
                         )}
                         {badge && !showUpdatePill && (
+                          badge.others ? (
+                            <SameNameBadge
+                              label={badge.label}
+                              className={cn("text-[13px]", badge.className)}
+                              title={badge.title}
+                              others={sameNameOthers(badge.others)}
+                              onOpen={openSkillDetailById}
+                            />
+                          ) : (
                           <span
                             className={cn(
                               "rounded-full px-2 py-0.5 text-[13px] font-medium",
@@ -1845,6 +1936,7 @@ export function MySkills() {
                           >
                             {badge.label}
                           </span>
+                          )
                         )}
                         {isMissingLocalSource && (
                           <>
@@ -2026,6 +2118,14 @@ export function MySkills() {
                       <RotateCcw className={cn("h-2.5 w-2.5", updatingSkillId === skill.id && "animate-spin")} />
                       {t("mySkills.updateActions.update")}
                     </button>
+                  ) : badge?.others ? (
+                    <SameNameBadge
+                      label={badge.label}
+                      className={cn("text-[12px]", badge.className)}
+                      title={badge.title}
+                      others={sameNameOthers(badge.others)}
+                      onOpen={openSkillDetailById}
+                    />
                   ) : badge && (
                     <span
                       className={cn(
@@ -2164,6 +2264,21 @@ export function MySkills() {
           } else {
             await handleRefreshSkill(target, approval);
           }
+        }}
+      />
+      <ConfirmDialog
+        open={pendingReplace !== null}
+        title={t("mySkills.repo.replaceTitle")}
+        message={t("mySkills.repo.replaceMessage", {
+          preset: pendingReplace?.presetName ?? "",
+          other: pendingReplace?.rivals.map(skillPlace).join(t("gitRepos.removeAnd")) ?? "",
+        })}
+        confirmLabel={t("mySkills.repo.replaceConfirm")}
+        onClose={() => setPendingReplace(null)}
+        onConfirm={async () => {
+          const pending = pendingReplace;
+          setPendingReplace(null);
+          if (pending) await handleReplaceInPreset(pending.skill, pending.presetId);
         }}
       />
       <ConfirmDialog

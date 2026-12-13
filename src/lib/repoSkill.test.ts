@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isDeletableInApp, repoFolderName, repoLabel, sameNamedSkills, shownSkills } from "./repoSkill";
+import {
+  isDeletableInApp,
+  presetRivals,
+  repoFolderName,
+  repoLabel,
+  sameNamedSkills,
+  shownSkills,
+  skillPlace,
+} from "./repoSkill";
 import type { ManagedSkill } from "./tauri";
 
 const skill = (id: string, central_path: string, source_subpath: string | null = null) =>
@@ -62,5 +70,25 @@ describe("isDeletableInApp", () => {
     expect(isDeletableInApp({ source_type: "repo", status: "ok" })).toBe(false);
     expect(isDeletableInApp({ source_type: "repo", status: "repo_missing" })).toBe(true);
     expect(isDeletableInApp({ source_type: "local", status: "ok" })).toBe(true);
+  });
+});
+
+describe("skillPlace", () => {
+  it("names a Git repo skill by clone and path inside it, any other by its path", () => {
+    const repo = { ...skill("a", "/lib/skills/superpowers/skills/tdd", "/skills/tdd/"), source_type: "repo" };
+    expect(skillPlace(repo)).toBe("superpowers/skills/tdd");
+    expect(skillPlace({ ...repo, source_subpath: null })).toBe("/lib/skills/superpowers/skills/tdd");
+    expect(skillPlace({ ...repo, source_type: "git" })).toBe("/lib/skills/superpowers/skills/tdd");
+  });
+});
+
+describe("presetRivals", () => {
+  it("keeps the same-named skills that are in the preset", () => {
+    const mine = { ...skill("mine", "/lib/skills/a/tdd"), preset_ids: [] };
+    const inIt = { ...skill("in", "/lib/skills/b/tdd"), preset_ids: ["p1"] };
+    const outOfIt = { ...skill("out", "/lib/skills/c/tdd"), preset_ids: ["p2"] };
+    const sameNamed = sameNamedSkills([mine, inIt, outOfIt] as ManagedSkill[]);
+    expect(presetRivals(mine as ManagedSkill, "p1", sameNamed)).toEqual([inIt]);
+    expect(presetRivals(skill("alone", "/lib/skills/x"), "p1", sameNamed)).toEqual([]);
   });
 });

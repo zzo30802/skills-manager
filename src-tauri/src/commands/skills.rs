@@ -3470,6 +3470,26 @@ pub fn reimport_local_skill_internal(
     }
 }
 
+/// The active preset an installed skill joins, if any: not one where another
+/// member already deploys to its agent folder.
+fn joinable_preset<'a>(
+    store: &SkillStore,
+    active_scenario_id: Option<&'a str>,
+    record: &SkillRecord,
+) -> Result<Option<&'a str>, AppError> {
+    match active_scenario_id {
+        Some(id) if super::presets::may_join_preset(store, id, record)? => Ok(Some(id)),
+        Some(id) => {
+            log::info!(
+                "Not adding {} to preset {id}: another member deploys to its folder",
+                record.central_path
+            );
+            Ok(None)
+        }
+        None => Ok(None),
+    }
+}
+
 pub fn store_installed_skill_unlocked(
     store: &SkillStore,
     result: &installer::InstallResult,
@@ -3499,6 +3519,7 @@ pub fn store_installed_skill_unlocked(
                 &metadata.update_status,
             )
             .map_err(AppError::db)?;
+        let active_scenario_id = joinable_preset(store, active_scenario_id, &existing)?;
         if let Some(scenario_id) = active_scenario_id {
             store
                 .add_skill_to_scenario(scenario_id, &existing.id)
@@ -3542,6 +3563,7 @@ pub fn store_installed_skill_unlocked(
     };
 
     store.insert_skill(&record).map_err(AppError::db)?;
+    let active_scenario_id = joinable_preset(store, active_scenario_id, &record)?;
     if let Some(scenario_id) = active_scenario_id {
         store
             .add_skill_to_scenario(scenario_id, &id)
@@ -4478,6 +4500,81 @@ mod tests {
             last_checked_at: None,
             last_check_error: None,
         }
+    }
+
+    /// An install joins the active preset unless a member already deploys to
+    /// its agent folder: then it stays out, and the library shows it off.
+    #[test]
+    fn an_install_does_not_join_the_active_preset_where_its_folder_is_taken() {
+        let repo = test_repo();
+        let held = central_repo::skills_dir().join("someone/demo");
+        fs::create_dir_all(&held).unwrap();
+        repo.store
+            .insert_skill(&sample_skill("held", "demo", &held))
+            .unwrap();
+        repo.store
+            .insert_scenario(&crate::core::skill_store::ScenarioRecord {
+                id: "p".to_string(),
+                name: "P".to_string(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        repo.store.add_skill_to_scenario("p", "held").unwrap();
+        let metadata = InstallSourceMetadata {
+            source_type: "local".to_string(),
+            source_ref: None,
+            source_ref_resolved: None,
+            source_subpath: None,
+            source_branch: None,
+            source_revision: None,
+            remote_revision: None,
+            update_status: "local_only".to_string(),
+        };
+        let install = |name: &str| {
+            let result = installer::InstallResult {
+                name: name.to_string(),
+                description: None,
+                central_path: write_skill_dir(name),
+                content_hash: "h".to_string(),
+            };
+            store_installed_skill_unlocked(&repo.store, &result, &metadata, Some("p")).unwrap()
+        };
+
+        let blocked = install("demo");
+        let joined = install("fresh");
+        let members = repo.store.get_skill_ids_for_scenario("p").unwrap();
+        assert!(
+            !members.contains(&blocked),
+            "demo/ is taken by someone/demo"
+        );
+        assert!(members.contains(&joined));
+        assert!(
+            repo.store
+                .get_targets_for_skill(&blocked)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Reinstalling keeps each where it was: a member in, the blocked out.
+        install("demo");
+        assert!(
+            !repo
+                .store
+                .get_skill_ids_for_scenario("p")
+                .unwrap()
+                .contains(&blocked)
+        );
+        install("fresh");
+        assert!(
+            repo.store
+                .get_skill_ids_for_scenario("p")
+                .unwrap()
+                .contains(&joined)
+        );
     }
 
     #[test]

@@ -1051,6 +1051,13 @@ export const applyPresetToDefault = (id: string) =>
 export const addSkillToPreset = (skillId: string, presetId: string) =>
   invoke<void>("add_skill_to_preset", { skillId, presetId });
 
+/**
+ * Put a skill in a preset in place of the members that share its agent
+ * folder; returns their names. In the active preset the agent links move too.
+ */
+export const replaceSkillInPreset = (skillId: string, presetId: string) =>
+  invoke<string[]>("replace_skill_in_preset", { skillId, presetId });
+
 export const removeSkillFromPreset = (skillId: string, presetId: string) =>
   invoke<void>("remove_skill_from_preset", { skillId, presetId });
 

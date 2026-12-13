@@ -90,3 +90,23 @@ export function sameNamedSkills(skills: ManagedSkill[]): Map<string, ManagedSkil
   }
   return out;
 }
+
+/**
+ * Where a skill sits, to tell same-named ones apart: a Git project skill by
+ * clone and path inside it (`superpowers/skills/tdd`), any other by its path.
+ */
+export function skillPlace(
+  skill: Pick<ManagedSkill, "central_path" | "source_subpath" | "source_type">
+): string {
+  const subpath = skill.source_subpath?.replace(/^[\\/]+|[\\/]+$/g, "");
+  if (!isRepoSkill(skill) || !subpath) return skill.central_path;
+  return `${repoFolderName(skill)}/${subpath}`;
+}
+
+/** The members of `presetId` other than `skill` that share its agent folder. */
+export const presetRivals = (
+  skill: ManagedSkill,
+  presetId: string,
+  sameNamed: Map<string, ManagedSkill[]>
+): ManagedSkill[] =>
+  (sameNamed.get(skill.id) ?? []).filter((other) => other.preset_ids.includes(presetId));

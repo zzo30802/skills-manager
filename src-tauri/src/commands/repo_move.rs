@@ -1052,6 +1052,34 @@ mod tests {
         assert!(!fx.mine.join("ios").exists());
     }
 
+    /// After a move the trial copy is not deployed from the trial clone, so it
+    /// does not clash with the user's copy in a preset (as the library agrees).
+    #[test]
+    fn a_moved_trial_skill_takes_no_folder_in_a_preset() {
+        let fx = Fx::new();
+        let moving = fx.id_of(&fx.loop_dir());
+        fx.move_to(std::slice::from_ref(&moving), "ios").unwrap();
+        // The record moves with the skill; the trial clone's folder gets one
+        // of its own, marked as moved.
+        let copy = fx.id_of(&fx.mine.join("ios/loop"));
+        let trial = fx.id_of(&fx.loop_dir());
+        assert_ne!(copy, trial);
+        assert!(moved_skills(&fx.store.get_all_skills().unwrap()).contains_key(&trial));
+        fx.store
+            .insert_scenario(&crate::core::skill_store::ScenarioRecord {
+                id: "p".into(),
+                name: "P".into(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        crate::commands::presets::set_preset_skills_internal(&fx.store, "p", &[copy, trial], true)
+            .expect("only the user's copy deploys to loop/");
+    }
+
     #[test]
     fn only_git_repo_skills_are_marked_as_moved() {
         let fx = Fx::new();

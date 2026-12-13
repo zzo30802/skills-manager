@@ -1584,7 +1584,9 @@ pub fn preflight_add_skills_to_tools(
     apply_add(store, skill_ids, tool_keys, true)
 }
 
-fn apply_add(
+/// Deploy `skill_ids` to `tool_keys`, refusing the whole batch first if any
+/// pair would replace something that is not ours.
+pub(crate) fn apply_add(
     store: &SkillStore,
     skill_ids: &[String],
     tool_keys: &[String],
@@ -1818,7 +1820,9 @@ fn apply_add(
     Ok(())
 }
 
-fn apply_remove(
+/// Take `skill_ids`' app-deployed links out of `tool_keys` without touching
+/// the active preset's per-agent toggles.
+pub(crate) fn apply_remove(
     store: &SkillStore,
     skill_ids: &[String],
     tool_keys: &[String],

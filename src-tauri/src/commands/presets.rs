@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -6,12 +8,16 @@ use tauri::State;
 
 use crate::core::{
     error::AppError,
+    repo_library,
+    repo_lock::RepoLock,
     scenario_service::{self, BatchApplyMode},
-    skill_store::{ScenarioRecord, SkillStore},
-    sync_metadata,
+    skill_store::{ScenarioRecord, SkillRecord, SkillStore},
+    sync_engine, sync_metadata,
     timing::should_log_first_or_slow,
     tool_adapters,
 };
+
+use super::repo_move;
 
 fn refresh_tray_menu_best_effort(app: &tauri::AppHandle) {
     if let Err(err) = crate::refresh_tray_menu(app) {
@@ -322,6 +328,8 @@ pub async fn remove_skill_from_preset(
 
 /// Add or remove a pre-resolved set of skills from one preset under the repo
 /// lock. Membership edits are curation-only and deliberately do not deploy.
+/// A preset holds one skill per agent folder: adding one whose folder another
+/// member already uses is refused, and the caller offers to replace instead.
 pub fn set_preset_skills_internal(
     store: &SkillStore,
     preset_id: &str,
@@ -329,27 +337,226 @@ pub fn set_preset_skills_internal(
     add: bool,
 ) -> Result<(), AppError> {
     scenario_service::ensure_scenario_exists(store, preset_id)?;
-    sync_metadata::with_repo_lock(
+    let _lock = RepoLock::acquire_foreground(if add {
+        "add skills to preset"
+    } else {
+        "remove skills from preset"
+    })
+    .map_err(AppError::db)?;
+    let mut records = Vec::new();
+    for skill_id in skill_ids {
+        match store.get_skill_by_id(skill_id).map_err(AppError::db)? {
+            Some(record) => records.push(record),
+            None => return Err(AppError::db(format!("Skill not found: {skill_id}"))),
+        }
+    }
+    if add {
+        refuse_same_folder(store, preset_id, &records)?;
+    }
+    for record in &records {
         if add {
-            "add skills to preset"
+            store.add_skill_to_scenario(preset_id, &record.id)
         } else {
-            "remove skills from preset"
-        },
-        || {
-            for skill_id in skill_ids {
-                if store.get_skill_by_id(skill_id)?.is_none() {
-                    return Err(anyhow::anyhow!("Skill not found: {skill_id}"));
-                }
-                if add {
-                    store.add_skill_to_scenario(preset_id, skill_id)?;
-                } else {
-                    store.remove_skill_from_scenario(preset_id, skill_id)?;
-                }
+            store.remove_skill_from_scenario(preset_id, &record.id)
+        }
+        .map_err(AppError::db)?;
+    }
+    sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::db)
+}
+
+/// The agent folder a skill deploys under, compared without case: two skills
+/// with the same one cannot both be deployed (`target_dir_name`).
+fn deploy_folder_key(record: &SkillRecord) -> String {
+    sync_engine::target_dir_name(Path::new(&record.central_path), &record.name).to_lowercase()
+}
+
+/// Whether a skill takes part in the one-per-folder rule. A skill off its
+/// clone's branch or moved into another repo is not deployed from here, so
+/// it collides with nothing, as the library's 「同名」 mark agrees.
+fn takes_a_folder(record: &SkillRecord, moved: &HashMap<String, String>) -> bool {
+    record.status != repo_library::STATUS_MISSING && !moved.contains_key(&record.id)
+}
+
+/// Members of `preset_id` other than `skill` that deploy to its agent folder.
+pub(crate) fn same_folder_members(
+    store: &SkillStore,
+    preset_id: &str,
+    skill: &SkillRecord,
+) -> Result<Vec<SkillRecord>, AppError> {
+    let mut library = store
+        .get_skills_for_scenario(preset_id)
+        .map_err(AppError::db)?;
+    library.push(skill.clone());
+    let moved = repo_move::moved_skills(&library);
+    let skill = library.pop().expect("pushed above");
+    if !takes_a_folder(&skill, &moved) {
+        return Ok(Vec::new());
+    }
+    let key = deploy_folder_key(&skill);
+    Ok(library
+        .into_iter()
+        .filter(|member| member.id != skill.id)
+        .filter(|member| takes_a_folder(member, &moved) && deploy_folder_key(member) == key)
+        .collect())
+}
+
+/// Whether an installed skill may join `preset_id` on its own: it is already
+/// a member, or no member uses its agent folder. One that may not stays out,
+/// so the library shows it off in the preset rather than pretending.
+pub(crate) fn may_join_preset(
+    store: &SkillStore,
+    preset_id: &str,
+    skill: &SkillRecord,
+) -> Result<bool, AppError> {
+    let presets = store
+        .get_scenarios_for_skill(&skill.id)
+        .map_err(AppError::db)?;
+    if presets.iter().any(|id| id == preset_id) {
+        return Ok(true);
+    }
+    Ok(same_folder_members(store, preset_id, skill)?.is_empty())
+}
+
+/// Refuse adding `adding` to `preset_id` when one of them would share an
+/// agent folder with a member or with another of them. Skills already in the
+/// preset are left alone: adding them again changes nothing.
+fn refuse_same_folder(
+    store: &SkillStore,
+    preset_id: &str,
+    adding: &[SkillRecord],
+) -> Result<(), AppError> {
+    let members = store
+        .get_skills_for_scenario(preset_id)
+        .map_err(AppError::db)?;
+    let mut library = members.clone();
+    library.extend(adding.iter().cloned());
+    let moved = repo_move::moved_skills(&library);
+    let mut taken: HashMap<String, &SkillRecord> = members
+        .iter()
+        .filter(|member| takes_a_folder(member, &moved))
+        .map(|member| (deploy_folder_key(member), member))
+        .collect();
+    for skill in adding {
+        if members.iter().any(|member| member.id == skill.id) || !takes_a_folder(skill, &moved) {
+            continue;
+        }
+        let key = deploy_folder_key(skill);
+        match taken.get(&key) {
+            Some(other) if other.id != skill.id => {
+                return Err(AppError::invalid_input(format!(
+                    "\"{}\" ({}) and \"{}\" ({}) both deploy to the agent folder \"{}\"; \
+                     a preset can hold only one of them. Nothing was changed.",
+                    other.name,
+                    other.central_path,
+                    skill.name,
+                    skill.central_path,
+                    sync_engine::target_dir_name(Path::new(&skill.central_path), &skill.name)
+                )));
             }
-            sync_metadata::write_all_from_db_unlocked(store)
-        },
-    )
-    .map_err(AppError::db)
+            _ => {
+                taken.insert(key, skill);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Put `skill_id` in `preset_id` in place of the members that share its agent
+/// folder, and return their names. When the preset is the active one, their
+/// app-made links come out of the agents first and this skill is deployed in
+/// their place; a deploy that fails is reported as it is, after the preset
+/// has already changed.
+pub fn replace_skill_in_preset_internal(
+    store: &SkillStore,
+    preset_id: &str,
+    skill_id: &str,
+) -> Result<Vec<String>, AppError> {
+    scenario_service::ensure_scenario_exists(store, preset_id)?;
+    let skill = store
+        .get_skill_by_id(skill_id)
+        .map_err(AppError::db)?
+        .ok_or_else(|| AppError::not_found(format!("Skill not found: {skill_id}")))?;
+    let others = same_folder_members(store, preset_id, &skill)?;
+    let active = store
+        .get_active_scenario_id()
+        .map_err(AppError::db)?
+        .as_deref()
+        == Some(preset_id);
+    if active {
+        for other in &others {
+            let tools: Vec<String> = store
+                .get_targets_for_skill(&other.id)
+                .map_err(AppError::db)?
+                .into_iter()
+                .map(|target| target.tool)
+                .collect();
+            scenario_service::apply_remove(store, std::slice::from_ref(&other.id), &tools)?;
+        }
+    }
+    let tools: Vec<String> = {
+        let _lock =
+            RepoLock::acquire_foreground("replace a skill in a preset").map_err(AppError::db)?;
+        for other in &others {
+            store
+                .remove_skill_from_scenario(preset_id, &other.id)
+                .map_err(AppError::db)?;
+        }
+        store
+            .add_skill_to_scenario(preset_id, skill_id)
+            .map_err(AppError::db)?;
+        let tools = if active {
+            scenario_service::enabled_installed_adapters_for_scenario_skill(
+                store, preset_id, skill_id,
+            )?
+            .into_iter()
+            .map(|adapter| adapter.key)
+            .collect()
+        } else {
+            Vec::new()
+        };
+        sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::db)?;
+        tools
+    };
+    if !tools.is_empty() {
+        let skill_ids = [skill_id.to_string()];
+        scenario_service::apply_add(store, &skill_ids, &tools, false)?;
+        let deployed: Vec<String> = store
+            .get_targets_for_skill(skill_id)
+            .map_err(AppError::db)?
+            .into_iter()
+            .map(|target| target.tool)
+            .collect();
+        let missed: Vec<&str> = tools
+            .iter()
+            .filter(|tool| !deployed.contains(tool))
+            .map(String::as_str)
+            .collect();
+        if !missed.is_empty() {
+            return Err(AppError::io(format!(
+                "\"{}\" replaced the other skill in the preset but could not be deployed to: {}. \
+                 See the app log for the reason.",
+                skill.name,
+                missed.join(", ")
+            )));
+        }
+    }
+    Ok(others.into_iter().map(|other| other.name).collect())
+}
+
+#[tauri::command]
+pub async fn replace_skill_in_preset(
+    app: tauri::AppHandle,
+    skill_id: String,
+    preset_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<Vec<String>, AppError> {
+    let store = store.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        replace_skill_in_preset_internal(&store, &preset_id, &skill_id)
+    })
+    .await?;
+    refresh_tray_menu_best_effort(&app);
+    result
 }
 
 #[tauri::command]
@@ -754,5 +961,230 @@ mod tests {
         assert!(targets.iter().any(|target| {
             target.skill_id == "second" && target.target_path.ends_with("skill123-2")
         }));
+    }
+
+    /// `a/demo`, `b/demo` and `c/DEMO` all deploy to the agent folder `demo`;
+    /// `other` does not. All four are library skills, none in a preset yet.
+    fn same_folder_library(repo: &MetadataTestRepo) -> Vec<PathBuf> {
+        let base = crate::core::central_repo::skills_dir();
+        let mut dirs = Vec::new();
+        for (id, rel) in [
+            ("a", "a/demo"),
+            ("b", "b/demo"),
+            ("c", "c/DEMO"),
+            ("other", "a/other"),
+        ] {
+            let dir = base.join(rel);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\nname: {id}\n---\n")).unwrap();
+            repo.store
+                .insert_skill(&sample_skill(id, &format!("{id}-skill"), &dir))
+                .unwrap();
+            dirs.push(dir);
+        }
+        repo.store
+            .insert_scenario(&sample_scenario("p", "P"))
+            .unwrap();
+        dirs
+    }
+
+    fn members(store: &SkillStore, preset: &str) -> Vec<String> {
+        let mut ids = store.get_skill_ids_for_scenario(preset).unwrap();
+        ids.sort();
+        ids
+    }
+
+    fn add(store: &SkillStore, ids: &[&str]) -> Result<(), AppError> {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        set_preset_skills_internal(store, "p", &ids, true)
+    }
+
+    #[test]
+    fn a_preset_refuses_a_second_skill_for_the_same_agent_folder() {
+        let repo = metadata_test_repo();
+        same_folder_library(&repo);
+        add(&repo.store, &["a", "other"]).unwrap();
+
+        let err = add(&repo.store, &["b"]).expect_err("b/demo lands where a/demo is");
+        assert_eq!(err.kind, crate::core::error::ErrorKind::InvalidInput);
+        assert!(
+            err.message.contains("a/demo") && err.message.contains("b/demo"),
+            "both skills are named by path: {}",
+            err.message
+        );
+        let err = add(&repo.store, &["c"]).expect_err("folder names differ only in case");
+        assert!(err.message.contains("c/DEMO"), "{}", err.message);
+        assert_eq!(members(&repo.store, "p"), ["a", "other"]);
+
+        add(&repo.store, &["a"]).expect("adding a member again changes nothing");
+        assert_eq!(members(&repo.store, "p"), ["a", "other"]);
+
+        // A preset that already holds both, from before this rule: adding one
+        // of them again is still no change, not a refusal.
+        repo.store.add_skill_to_scenario("p", "b").unwrap();
+        add(&repo.store, &["a"]).expect("a is already a member");
+        add(&repo.store, &["b"]).expect("b is already a member");
+        assert_eq!(members(&repo.store, "p"), ["a", "b", "other"]);
+    }
+
+    #[test]
+    fn a_preset_refuses_two_skills_for_one_folder_in_one_batch() {
+        let repo = metadata_test_repo();
+        same_folder_library(&repo);
+
+        add(&repo.store, &["other", "a", "b"]).expect_err("a and b share a folder");
+        assert!(
+            members(&repo.store, "p").is_empty(),
+            "nothing of the batch is added"
+        );
+    }
+
+    #[test]
+    fn a_skill_off_its_branch_takes_no_folder_in_a_preset() {
+        let repo = metadata_test_repo();
+        same_folder_library(&repo);
+        let mut b = repo.store.get_skill_by_id("b").unwrap().unwrap();
+        b.status = repo_library::STATUS_MISSING.to_string();
+        repo.store.delete_skill("b").unwrap();
+        repo.store.insert_skill(&b).unwrap();
+
+        add(&repo.store, &["a", "b"]).expect("b is not deployed from its branch");
+        add(&repo.store, &["c"]).expect_err("a still holds the folder");
+        assert_eq!(members(&repo.store, "p"), ["a", "b"]);
+        let a = repo.store.get_skill_by_id("a").unwrap().unwrap();
+        assert!(
+            same_folder_members(&repo.store, "p", &a)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            same_folder_members(&repo.store, "p", &b)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_installed_skill_joins_a_preset_only_where_its_folder_is_free() {
+        let repo = metadata_test_repo();
+        same_folder_library(&repo);
+        add(&repo.store, &["a"]).unwrap();
+        let skill = |id: &str| repo.store.get_skill_by_id(id).unwrap().unwrap();
+
+        assert!(
+            may_join_preset(&repo.store, "p", &skill("a")).unwrap(),
+            "already a member"
+        );
+        assert!(!may_join_preset(&repo.store, "p", &skill("b")).unwrap());
+        assert!(may_join_preset(&repo.store, "p", &skill("other")).unwrap());
+        repo.store.add_skill_to_scenario("p", "b").unwrap();
+        assert!(
+            may_join_preset(&repo.store, "p", &skill("b")).unwrap(),
+            "a member from before the rule stays in"
+        );
+    }
+
+    #[test]
+    fn replacing_in_an_inactive_preset_changes_only_the_preset() {
+        let repo = metadata_test_repo();
+        same_folder_library(&repo);
+        add(&repo.store, &["a", "other"]).unwrap();
+
+        let replaced = replace_skill_in_preset_internal(&repo.store, "p", "b").unwrap();
+        assert_eq!(replaced, ["a-skill"]);
+        assert_eq!(members(&repo.store, "p"), ["b", "other"]);
+        assert!(
+            repo.store.get_all_targets().unwrap().is_empty(),
+            "nothing is deployed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_in_the_active_preset_moves_the_agent_link() {
+        let repo = metadata_test_repo();
+        let agent_tmp = tempdir().unwrap();
+        let target_base = agent_tmp.path().join("agent-skills");
+        fs::create_dir_all(&target_base).unwrap();
+        configure_single_custom_tool(&repo.store, &target_base);
+        let dirs = same_folder_library(&repo);
+        add(&repo.store, &["a", "other"]).unwrap();
+        repo.store.set_active_scenario("p").unwrap();
+        sync_scenario_skills(&repo.store, "p").unwrap();
+        let target = target_base.join("demo");
+        assert_eq!(fs::read_link(&target).unwrap(), dirs[0]);
+
+        let replaced = replace_skill_in_preset_internal(&repo.store, "p", "b").unwrap();
+        assert_eq!(replaced, ["a-skill"]);
+        assert_eq!(members(&repo.store, "p"), ["b", "other"]);
+        assert_eq!(
+            fs::read_link(&target).unwrap(),
+            dirs[1],
+            "the link now points to b"
+        );
+        assert!(repo.store.get_targets_for_skill("a").unwrap().is_empty());
+        let b_targets = repo.store.get_targets_for_skill("b").unwrap();
+        assert_eq!(b_targets.len(), 1);
+        assert_eq!(PathBuf::from(&b_targets[0].target_path), target);
+        assert_eq!(fs::read_link(target_base.join("other")).unwrap(), dirs[3]);
+        assert!(
+            dirs[0].join("SKILL.md").exists(),
+            "a's own folder is untouched"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_refuses_to_deploy_over_a_folder_that_is_not_ours() {
+        let repo = metadata_test_repo();
+        let agent_tmp = tempdir().unwrap();
+        let target_base = agent_tmp.path().join("agent-skills");
+        let mine = target_base.join("demo");
+        fs::create_dir_all(&mine).unwrap();
+        fs::write(mine.join("SKILL.md"), "my own").unwrap();
+        configure_single_custom_tool(&repo.store, &target_base);
+        same_folder_library(&repo);
+        add(&repo.store, &["a"]).unwrap();
+        repo.store.set_active_scenario("p").unwrap();
+
+        let err = replace_skill_in_preset_internal(&repo.store, "p", "b")
+            .expect_err("the agent folder holds the user's own skill");
+        assert!(
+            err.message.contains(&mine.display().to_string()),
+            "{}",
+            err.message
+        );
+        assert_eq!(fs::read_to_string(mine.join("SKILL.md")).unwrap(), "my own");
+        assert!(!mine.is_symlink());
+        assert!(repo.store.get_targets_for_skill("b").unwrap().is_empty());
+        assert_eq!(
+            members(&repo.store, "p"),
+            ["b"],
+            "the preset changed before the deploy"
+        );
+    }
+
+    /// The agent folder cannot take the link: the preset has changed, and the
+    /// failed deploy is reported rather than passed off as done.
+    #[cfg(unix)]
+    #[test]
+    fn replacing_reports_a_deploy_that_did_not_happen() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = metadata_test_repo();
+        let agent_tmp = tempdir().unwrap();
+        let target_base = agent_tmp.path().join("agent-skills");
+        fs::create_dir_all(&target_base).unwrap();
+        configure_single_custom_tool(&repo.store, &target_base);
+        same_folder_library(&repo);
+        add(&repo.store, &["a"]).unwrap();
+        repo.store.set_active_scenario("p").unwrap();
+        fs::set_permissions(&target_base, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = replace_skill_in_preset_internal(&repo.store, "p", "b");
+        fs::set_permissions(&target_base, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = result.expect_err("the agent folder is read-only");
+        assert!(err.message.contains("test_agent"), "{}", err.message);
+        assert_eq!(members(&repo.store, "p"), ["b"]);
+        assert!(!target_base.join("demo").exists());
     }
 }

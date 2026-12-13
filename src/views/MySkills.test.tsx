@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { MySkills } from "./MySkills";
 import type { LibraryRepoStatus, ManagedSkill, RepoSourceUpdates, TrackedSkill } from "../lib/tauri";
 
@@ -12,6 +13,7 @@ const app = vi.hoisted(() => ({
   repoStatuses: [] as Partial<LibraryRepoStatus>[],
   sourceUpdates: [] as RepoSourceUpdates[],
   viewedPreset: null as { id: string; name: string } | null,
+  openSkillDetailById: vi.fn(),
 }));
 
 // Any call the page makes on load resolves to nothing. The calls a test looks
@@ -19,6 +21,7 @@ const app = vi.hoisted(() => ({
 const tauri = vi.hoisted(() => ({
   deleteManagedSkills: vi.fn(),
   addSkillToPreset: vi.fn(),
+  replaceSkillInPreset: vi.fn(),
   removeSkillFromPreset: vi.fn(),
   getPresetSkillOrder: vi.fn(),
 }));
@@ -40,7 +43,9 @@ vi.mock("react-i18next", () => {
   const t = (key: string) => key;
   return { useTranslation: () => ({ t, i18n: { language: "en" } }) };
 });
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}));
 vi.mock("../context/AppContext", () => ({
   useApp: () =>
     new Proxy(app as Record<string, unknown>, {
@@ -80,6 +85,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   for (const mock of Object.values(tauri)) mock.mockReset().mockResolvedValue(undefined);
   tauri.getPresetSkillOrder.mockResolvedValue([]);
+  app.openSkillDetailById.mockReset();
+  vi.mocked(toast.warning).mockClear();
   view.grouped = false;
   app.viewedPreset = null;
   app.managedSkills = [skill("edited"), skill("clean")];
@@ -386,6 +393,140 @@ describe("MySkills", () => {
       app.viewedPreset = null;
       await render();
       expect(switches()).toHaveLength(0);
+    });
+  });
+
+  describe("skills that share an agent folder", () => {
+    // `test-driven-development` in two clones: both deploy to one agent folder.
+    const tdd = (id: string, clone: string, inPreset: boolean, deployed: boolean): ManagedSkill => ({
+      ...skill(id),
+      name: "test-driven-development",
+      central_path: `/lib/skills/${clone}/skills/test-driven-development`,
+      source_subpath: "skills/test-driven-development",
+      preset_ids: inPreset ? ["p1"] : [],
+      targets: deployed
+        ? [{ id: "t", skill_id: id, tool: "claude_code", target_path: "/agent/test-driven-development", mode: "symlink", status: "ok", synced_at: 0 }]
+        : [],
+    });
+    const buttons = (root: ParentNode = container) => [...root.querySelectorAll<HTMLButtonElement>("button")];
+    const byText = (text: string, root: ParentNode = document.body) =>
+      buttons(root).filter((b) => b.textContent === text);
+    // The card of skill `id`: the grid panel holding its place.
+    const card = (clone: string) =>
+      [...container.querySelectorAll<HTMLElement>(".app-panel")].find((el) =>
+        el.querySelector(`[title='/lib/skills/${clone}/skills/test-driven-development']`) ||
+        el.textContent?.includes(`${clone} · main`)
+      )!;
+
+    beforeEach(() => {
+      view.mode = "grid";
+      app.repoStatuses = [];
+      app.viewedPreset = { id: "p1", name: "Work" };
+    });
+
+    it("asks before replacing the member that uses the folder, and replaces on confirm", async () => {
+      app.managedSkills = [tdd("a", "agent-skills", true, true), tdd("b", "superpowers", false, false)];
+      await render();
+      const enable = card("superpowers").querySelector<HTMLButtonElement>("[title='mySkills.enable']")!;
+      await act(async () => enable.click());
+      expect(tauri.addSkillToPreset).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("mySkills.repo.replaceMessage");
+
+      await act(async () => byText("mySkills.repo.replaceConfirm")[0].click());
+      expect(tauri.replaceSkillInPreset.mock.calls).toEqual([["b", "p1"]]);
+      expect(tauri.addSkillToPreset).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing when the replace is cancelled, and adds a skill with no clash directly", async () => {
+      app.managedSkills = [tdd("a", "agent-skills", true, true), tdd("b", "superpowers", false, false), skill("other")];
+      await render();
+      await act(async () =>
+        card("superpowers").querySelector<HTMLButtonElement>("[title='mySkills.enable']")!.click()
+      );
+      await act(async () => byText("common.cancel")[0].click());
+      expect(document.body.textContent).not.toContain("mySkills.repo.replaceMessage");
+      expect(tauri.replaceSkillInPreset).not.toHaveBeenCalled();
+
+      const other = [...container.querySelectorAll<HTMLElement>(".app-panel")].find(
+        (el) => el.textContent?.includes("ios · main") && !el.textContent.includes("test-driven")
+      )!;
+      await act(async () => other.querySelector<HTMLButtonElement>("[title='mySkills.enable']")!.click());
+      expect(tauri.addSkillToPreset.mock.calls).toEqual([["other", "p1"]]);
+      expect(tauri.replaceSkillInPreset).not.toHaveBeenCalled();
+    });
+
+    it("leaves same-named skills out of a batch turn-on, and says which", async () => {
+      app.managedSkills = [
+        tdd("a", "agent-skills", false, false),
+        tdd("b", "superpowers", false, false),
+        skill("other"),
+      ];
+      await render();
+      await act(async () => byText("mySkills.selectMode", container)[0].click());
+      await act(async () => byText("mySkills.selectAll", container)[0].click());
+      await act(async () => byText("mySkills.batchEnable", container)[0].click());
+      const added = tauri.addSkillToPreset.mock.calls.map(([id]) => id);
+      expect(added).toHaveLength(2);
+      expect(added).toContain("other");
+      expect(added.filter((id) => id === "a" || id === "b")).toHaveLength(1);
+      expect(vi.mocked(toast.warning).mock.calls[0]?.[0]).toBe("mySkills.repo.batchSameName");
+    });
+
+    it("leaves out one whose folder a member of the preset already uses", async () => {
+      app.managedSkills = [tdd("a", "agent-skills", true, false), tdd("b", "superpowers", false, false), skill("other")];
+      await render();
+      await act(async () => byText("mySkills.selectMode", container)[0].click());
+      await act(async () => byText("mySkills.selectAll", container)[0].click());
+      await act(async () => byText("mySkills.batchEnable", container)[0].click());
+      expect(tauri.addSkillToPreset.mock.calls.map(([id]) => id)).not.toContain("b");
+      expect(tauri.addSkillToPreset.mock.calls.map(([id]) => id)).toContain("other");
+      expect(toast.warning).toHaveBeenCalledTimes(1);
+    });
+
+    it("marks the member that is not deployed and names who holds its folder", async () => {
+      app.managedSkills = [tdd("a", "agent-skills", true, true), tdd("b", "superpowers", true, false)];
+      await render();
+      expect(card("agent-skills").textContent).toContain("mySkills.repo.sameName");
+      expect(card("agent-skills").textContent).not.toContain("mySkills.repo.notDeployed");
+      expect(card("superpowers").textContent).toContain("mySkills.repo.notDeployed");
+    });
+
+    it("marks both members as a clash when neither is deployed, and neither outside the preset", async () => {
+      app.managedSkills = [tdd("a", "agent-skills", true, false), tdd("b", "superpowers", true, false)];
+      await render();
+      expect(card("agent-skills").textContent).toContain("mySkills.repo.nameClash");
+      expect(card("superpowers").textContent).toContain("mySkills.repo.nameClash");
+
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      app.managedSkills = [tdd("a", "agent-skills", false, false), tdd("b", "superpowers", true, false)];
+      await render();
+      expect(card("superpowers").textContent).toContain("mySkills.repo.sameName");
+      expect(card("superpowers").textContent).not.toContain("mySkills.repo.nameClash");
+    });
+
+    it.each(["grid", "list"])("lists the others when the badge is clicked, in the %s view, and opens one", async (mode) => {
+      view.mode = mode;
+      app.managedSkills = [tdd("a", "agent-skills", true, true), tdd("b", "superpowers", false, false)];
+      await render();
+      const badges = byText("mySkills.repo.sameName", container);
+      expect(badges).toHaveLength(2);
+      // b's badge lists a, which is in the preset. A badge's card is the
+      // nearest element around it naming one clone.
+      const cloneOf = (badge: HTMLElement) => {
+        let el: HTMLElement | null = badge;
+        while (el && !/agent-skills|superpowers/.test(el.textContent ?? "")) el = el.parentElement;
+        return el?.textContent?.includes("superpowers") ? "superpowers" : "agent-skills";
+      };
+      const own = badges.find((b) => cloneOf(b) === "superpowers")!;
+      await act(async () => own.click());
+      const menu = document.body.querySelector("[role='menu']")!;
+      expect(menu.textContent).toContain("agent-skills/skills/test-driven-development");
+      expect(menu.textContent).toContain("mySkills.repo.sameNameInPreset");
+      expect(menu.textContent).not.toContain("superpowers");
+      await act(async () => menu.querySelector<HTMLButtonElement>("[role='menuitem']")!.click());
+      expect(app.openSkillDetailById).toHaveBeenCalledWith("a");
+      expect(document.body.querySelector("[role='menu']")).toBeNull();
     });
   });
 
