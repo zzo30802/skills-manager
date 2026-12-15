@@ -503,6 +503,10 @@ GitHub 上 skill 撞名很常見。各家做法：Vercel skills、openskills 覆
 
 【已確認 2026-12-12】
 - 「Git Repo」頁保留，當技能庫裡所有 clone 的 dashboard。git 狀態之外，還有只有這裡看得到的 skill 資訊：略過的 SKILL.md、別的分支才有的 skill、搬走或不見的 clone、使用中、作者更新、我的／別人的。
+- 【已確認 2026-12-15】技能庫也標出「我的」repo：
+  - 標示方式：我的 skill 的卡片和列表、我的 repo 的分組標題和資料夾標題，都有淡紫底色和左邊的紫線，分組標題另外有「我的」。
+  - 判斷方式同「Git Repo」頁；沒填帳號時不標，因為那時每個 clone 都算我的。
+  - 不用紅色（App 裡代表錯誤）和綠色（代表啟用）。專案頁的「分歧」也是紫色，但技能庫頁沒有用到紫色。
 - 「安裝 Skill」→「Git 安裝」預覽後可以選「複製選的 skill」（原本的做法，預設）或「clone 整個 repo」。
   - clone 保留 git 紀錄，出現在「Git Repo」頁，skill 立刻出現在技能庫（不會自動啟用）。
   - 資料夾名稱預設是 repo 名稱，可以改。網址指到 repo 的一部分時，仍然 clone 整個 repo；網址有分支就 clone 那個分支。
@@ -682,6 +686,7 @@ npm run test
 - [ ] 在目前套用中的 Preset 啟用第二個 `test-driven-development`，會問「換成這個 Skill？」；按「替換」後 Preset 只剩這一個，`~/.claude/skills/test-driven-development` 指向它。
 - [ ] 「同名」標籤點開列出另一個 skill 的位置，點一下打開它。
 - [ ] 舊 Preset 裡同時有兩個同名的：沒部署的那個標「未部署」，滑鼠停留說明被誰佔用。
+- [ ] 技能庫裡 `general-skills` 的分組標題和 skill 有淡紫底色和左邊的紫線，標題有「我的」；別人的 repo 沒有。
 - [ ] 在詳情的「筆記」寫筆記並儲存，重開 App 後還在；`~/.skills-manager/skills/.skills-manager/notes/` 有對應的 `.md`。
 - [ ] 卡片和列表顯示筆記的第一行；搜尋筆記裡的字找得到這個 skill。
 - [ ] 有筆記的 skill 被「更新」改到後，筆記上方出現「寫完筆記後 skill 有更新」，卡片的筆記圖示變黃；按「仍然正確」後消失。
