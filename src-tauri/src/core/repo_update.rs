@@ -139,6 +139,7 @@ pub fn update_repo(store: &SkillStore, rel_path: &str) -> Result<(), AppError> {
     fast_forward(&root).map_err(AppError::git)?;
     log_update(store, rel_path, "by hand");
     repo_library::sync_repo_skills_unlocked(store).map_err(AppError::db)?;
+    repo_library::refresh_hashes_under(store, &root).map_err(AppError::db)?;
     Ok(())
 }
 
@@ -164,6 +165,9 @@ pub fn update_all(store: &SkillStore) -> Result<Vec<String>> {
     }
     if !updated.is_empty() {
         repo_library::sync_repo_skills_unlocked(store)?;
+        for rel_path in &updated {
+            repo_library::refresh_hashes_under(store, &library.join(rel_path))?;
+        }
     }
     Ok(updated)
 }
@@ -196,6 +200,7 @@ pub fn fetch_and_update(store: &SkillStore, force: bool) -> Result<FetchReport> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::content_hash;
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
@@ -332,6 +337,46 @@ mod tests {
         assert_eq!(fx.head(&mine), fx.head(&fx.author));
         assert_eq!(fx.skill_names(), vec!["plan", "review"]);
         assert!(!fx.status(&mine).can_update, "nothing left to update");
+    }
+
+    /// The content hash of an updated skill is read again, so its note shows
+    /// as out of date right away; the same skill in another clone is not
+    /// touched.
+    #[test]
+    fn an_update_reads_the_changed_skills_again() {
+        let fx = Fx::new();
+        let mine = fx.clone("Tools");
+        let other = fx.clone("Other");
+        let hash_of = |clone: &Path| {
+            let path = clone.join("skills/review").to_string_lossy().to_string();
+            fx.store
+                .get_all_skills()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.central_path == path)
+                .unwrap()
+                .content_hash
+        };
+        let before = hash_of(&mine);
+        assert!(before.is_some());
+        fx.author_pushes(
+            "skills/review/SKILL.md",
+            &format!("{}\nNew step.\n", skill_md("review")),
+            &[&mine, &other],
+        );
+
+        update_repo(&fx.store, "Tools").unwrap();
+
+        let after = hash_of(&mine);
+        assert_ne!(after, before);
+        assert_eq!(
+            after,
+            content_hash::hash_directory(&mine.join("skills/review")).ok()
+        );
+        assert_eq!(hash_of(&other), before);
+
+        update_all(&fx.store).unwrap();
+        assert_eq!(hash_of(&other), after);
     }
 
     #[test]

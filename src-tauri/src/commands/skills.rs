@@ -18,7 +18,7 @@ use crate::core::{
     repo_lock::RepoLock,
     repo_skill_diff, repo_update, scanner, scenario_service, skill_compare,
     skill_metadata::{self, is_valid_skill_dir},
-    skill_store::{SkillRecord, SkillStore, SkillTargetRecord},
+    skill_store::{SkillNote, SkillRecord, SkillStore, SkillTargetRecord},
     sync_engine, sync_metadata,
     timing::should_log_first_or_slow,
     well_known,
@@ -232,6 +232,11 @@ pub struct ManagedSkillDto {
     /// For a Git repo skill: the folders it sits in inside its clone, less a
     /// standard folder (`ios` for `skills/ios/review`); empty at the top.
     pub repo_folder: Option<String>,
+    /// The user's own note on the skill.
+    pub note: Option<String>,
+    pub note_updated_at: Option<i64>,
+    /// The skill's files changed after the note was written.
+    pub note_stale: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -2859,12 +2864,23 @@ fn managed_skill_to_dto(
         .filter(|s| !s.trim().is_empty())
         .or(skill.description);
 
+    let note = store.get_note(&skill.id).unwrap_or_else(|err| {
+        log::warn!("cannot read the note of {}: {err:#}", skill.id);
+        None
+    });
+    let note_stale = note
+        .as_ref()
+        .is_some_and(|note| note.is_stale(skill.content_hash.as_deref()));
+
     let moved_to = moved.get(&skill.id).cloned();
     let repo_folder = (skill.source_type == repo_library::SOURCE_TYPE_REPO)
         .then(|| repo_library::skill_folder(skill.source_subpath.as_deref().unwrap_or("")));
     ManagedSkillDto {
         moved_to,
         repo_folder,
+        note_updated_at: note.as_ref().map(|note| note.updated_at),
+        note: note.map(|note| note.body),
+        note_stale,
         id: skill.id,
         name: skill.name,
         description,
@@ -4261,6 +4277,74 @@ pub fn set_skill_tags_internal(
     .map_err(AppError::db)
 }
 
+#[tauri::command]
+pub async fn set_skill_note(
+    skill_id: String,
+    body: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || set_skill_note_internal(&store, &skill_id, &body))
+        .await?
+}
+
+/// Save the user's note on a skill, marked as written for the skill's current
+/// content; a blank one deletes it. The row and its file change under one
+/// repo lock, like tags.
+pub fn set_skill_note_internal(
+    store: &SkillStore,
+    skill_id: &str,
+    body: &str,
+) -> Result<(), AppError> {
+    sync_metadata::with_repo_lock("set skill note", || {
+        let skill = store
+            .get_skill_by_id(skill_id)?
+            .ok_or_else(|| anyhow::anyhow!("{SKILL_NOT_FOUND}: {skill_id}"))?;
+        store.set_note(
+            skill_id,
+            &SkillNote {
+                body: body.to_string(),
+                written_for: skill.content_hash,
+                updated_at: chrono::Utc::now().timestamp_millis(),
+            },
+        )?;
+        sync_metadata::write_note_unlocked(store, skill_id)
+    })
+    .map_err(AppError::db)
+}
+
+#[tauri::command]
+pub async fn confirm_skill_note(
+    skill_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || confirm_skill_note_internal(&store, &skill_id))
+        .await?
+}
+
+/// 「仍然正確」: the note still holds for the skill as it is now. The text
+/// and its edit time stay.
+pub fn confirm_skill_note_internal(store: &SkillStore, skill_id: &str) -> Result<(), AppError> {
+    sync_metadata::with_repo_lock("confirm skill note", || {
+        let skill = store
+            .get_skill_by_id(skill_id)?
+            .ok_or_else(|| anyhow::anyhow!("{SKILL_NOT_FOUND}: {skill_id}"))?;
+        let note = store
+            .get_note(skill_id)?
+            .ok_or_else(|| anyhow::anyhow!("no note on {}", skill.name))?;
+        store.set_note(
+            skill_id,
+            &SkillNote {
+                written_for: skill.content_hash,
+                ..note
+            },
+        )?;
+        sync_metadata::write_note_unlocked(store, skill_id)
+    })
+    .map_err(AppError::db)
+}
+
 /// Globally rename a tag across all skills (used by the tag filter bar). If the
 /// new name already exists, the tags are merged.
 #[tauri::command]
@@ -4500,6 +4584,73 @@ mod tests {
             last_checked_at: None,
             last_check_error: None,
         }
+    }
+
+    /// A note is saved with its file, marked for the skill's content then;
+    /// once the content changes it shows as out of date until confirmed or
+    /// rewritten, and a blank one deletes both.
+    #[test]
+    fn a_note_is_out_of_date_once_its_skill_changes() {
+        let repo = test_repo();
+        let dir = write_skill_dir("demo");
+        let mut skill = sample_skill("s1", "demo", &dir);
+        skill.content_hash = Some("v1".to_string());
+        repo.store.insert_skill(&skill).unwrap();
+        let file = central_repo::skills_dir().join(".skills-manager/notes/s1.md");
+
+        set_skill_note_internal(&repo.store, "s1", "Use it for X").unwrap();
+        let dto = managed_skill_by_id(&repo.store, "s1").unwrap();
+        assert_eq!(dto.note.as_deref(), Some("Use it for X"));
+        assert!(dto.note_updated_at.is_some());
+        assert!(!dto.note_stale);
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .ends_with("---\nUse it for X")
+        );
+
+        skill.content_hash = Some("v2".to_string());
+        repo.store.upsert_skill(&skill).unwrap();
+        assert!(managed_skill_by_id(&repo.store, "s1").unwrap().note_stale);
+
+        let written_at = repo.store.get_note("s1").unwrap().unwrap().updated_at;
+        confirm_skill_note_internal(&repo.store, "s1").unwrap();
+        let dto = managed_skill_by_id(&repo.store, "s1").unwrap();
+        assert!(!dto.note_stale);
+        assert_eq!(dto.note.as_deref(), Some("Use it for X"));
+        assert_eq!(dto.note_updated_at, Some(written_at));
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("written_for: v2\n")
+        );
+
+        skill.content_hash = Some("v3".to_string());
+        repo.store.upsert_skill(&skill).unwrap();
+        set_skill_note_internal(&repo.store, "s1", "Use it for Y").unwrap();
+        assert!(!managed_skill_by_id(&repo.store, "s1").unwrap().note_stale);
+
+        set_skill_note_internal(&repo.store, "s1", " \n ").unwrap();
+        let dto = managed_skill_by_id(&repo.store, "s1").unwrap();
+        assert_eq!(dto.note, None);
+        assert!(!file.exists());
+    }
+
+    /// Confirming needs a note; a skill not in the library is an error.
+    #[test]
+    fn a_note_needs_its_skill() {
+        let repo = test_repo();
+        let dir = write_skill_dir("demo");
+        repo.store
+            .insert_skill(&sample_skill("s1", "demo", &dir))
+            .unwrap();
+        assert!(confirm_skill_note_internal(&repo.store, "s1").is_err());
+        assert!(set_skill_note_internal(&repo.store, "nope", "x").is_err());
+        assert!(
+            !central_repo::skills_dir()
+                .join(".skills-manager/notes/nope.md")
+                .exists()
+        );
     }
 
     /// An install joins the active preset unless a member already deploys to

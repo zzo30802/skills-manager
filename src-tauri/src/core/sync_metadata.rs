@@ -11,7 +11,7 @@ use super::central_repo;
 use super::repo_library;
 use super::repo_lock::RepoLock;
 use super::skill_metadata;
-use super::skill_store::{ScenarioRecord, SkillRecord, SkillStore};
+use super::skill_store::{ScenarioRecord, SkillNote, SkillRecord, SkillStore};
 
 const SCHEMA_VERSION: u32 = 1;
 const APP_MIN_VERSION: &str = "2.0.0";
@@ -117,7 +117,113 @@ pub(crate) fn write_all_from_db_unlocked(store: &SkillStore) -> Result<()> {
     write_schema()?;
     write_skill_records_from_db(store)?;
     write_scenario_records_from_db(store)?;
+    write_note_files_from_db(store)?;
     remove_stale_metadata_files(store)?;
+    Ok(())
+}
+
+/// Folder of the user's notes, one `<skill id>.md` each. It exists once a
+/// note has been written; before that, the reindex leaves notes alone.
+fn notes_dir() -> PathBuf {
+    metadata_dir().join("notes")
+}
+
+/// Write or remove one skill's note file, for callers that change only it.
+pub(crate) fn write_note_unlocked(store: &SkillStore, skill_id: &str) -> Result<()> {
+    let skill = store
+        .get_skill_by_id(skill_id)?
+        .ok_or_else(|| anyhow!("skill not found: {skill_id}"))?;
+    match store.get_note(skill_id)? {
+        Some(note) => write_note_file(&skill, &note),
+        None => {
+            let path = notes_dir().join(format!("{skill_id}.md"));
+            match fs::remove_file(&path) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+fn write_note_files_from_db(store: &SkillStore) -> Result<()> {
+    let mut notes = store.get_notes_map()?;
+    for skill in store.get_all_skills()? {
+        if let Some(note) = notes.remove(&skill.id) {
+            write_note_file(&skill, &note)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_note_file(skill: &SkillRecord, note: &SkillNote) -> Result<()> {
+    let path = notes_dir().join(format!("{}.md", skill.id));
+    let bytes = note_file_text(&relative_skill_path(&skill.central_path)?, note).into_bytes();
+    // Every metadata write passes here; an unchanged note costs one read.
+    if fs::read(&path).is_ok_and(|current| current == bytes) {
+        return Ok(());
+    }
+    atomic_write_bytes(&path, "md", &bytes)
+}
+
+/// A short header (so the file makes sense outside the app), then the note.
+fn note_file_text(skill_path: &str, note: &SkillNote) -> String {
+    let one_line = |value: &str| value.replace(['\r', '\n'], " ");
+    let mut text = format!("---\nskill: {}\n", one_line(skill_path));
+    if let Some(hash) = &note.written_for {
+        text.push_str(&format!("written_for: {}\n", one_line(hash)));
+    }
+    text.push_str(&format!("updated: {}\n---\n{}", note.updated_at, note.body));
+    text
+}
+
+/// Read a note file. One without the header (edited by hand) is all body.
+fn parse_note_file(text: &str, fallback_updated_at: i64) -> SkillNote {
+    let mut note = SkillNote {
+        body: text.to_string(),
+        written_for: None,
+        updated_at: fallback_updated_at,
+    };
+    let Some(rest) = text.strip_prefix("---\n") else {
+        return note;
+    };
+    let Some(end) = rest.find("\n---\n").map(|i| i + 1) else {
+        return note;
+    };
+    for line in rest[..end].lines() {
+        match line.split_once(": ") {
+            Some(("written_for", value)) => note.written_for = Some(value.to_string()),
+            Some(("updated", value)) => {
+                if let Ok(value) = value.parse() {
+                    note.updated_at = value;
+                }
+            }
+            _ => {}
+        }
+    }
+    note.body = rest[end + "---\n".len()..].to_string();
+    note
+}
+
+/// The notes on disk replace the database's, for every skill still listed.
+fn restore_notes_from_files(store: &SkillStore, now: i64) -> Result<()> {
+    let dir = notes_dir();
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for skill in store.get_all_skills()? {
+        let path = dir.join(format!("{}.md", skill.id));
+        match fs::read_to_string(&path) {
+            Ok(text) => store.set_note(&skill.id, &parse_note_file(&text, now))?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                store.delete_note(&skill.id)?
+            }
+            Err(err) => {
+                return Err(
+                    anyhow::Error::new(err).context(format!("cannot read note {}", path.display()))
+                );
+            }
+        }
+    }
     Ok(())
 }
 
@@ -303,6 +409,8 @@ pub(crate) fn reindex_from_metadata_unlocked(store: &SkillStore) -> Result<()> {
         }
     }
 
+    restore_notes_from_files(store, now)?;
+
     if has_complete_scenario_snapshot {
         store.replace_scenarios_from_metadata(&scenarios)?;
         store.replace_scenario_memberships_from_metadata(&memberships)?;
@@ -405,6 +513,8 @@ fn remove_stale_metadata_files(store: &SkillStore) -> Result<()> {
         .map(|skill| skill.id)
         .collect();
     remove_stale_json_files(&metadata_dir().join("skills"), &skill_ids)?;
+    let noted: HashSet<String> = store.get_notes_map()?.into_keys().collect();
+    remove_stale_files(&notes_dir(), "md", &noted)?;
 
     let scenario_ids: HashSet<String> = store
         .get_all_scenarios()?
@@ -462,6 +572,10 @@ fn remove_stale_metadata_files(store: &SkillStore) -> Result<()> {
 }
 
 fn remove_stale_json_files(dir: &Path, expected_stems: &HashSet<String>) -> Result<()> {
+    remove_stale_files(dir, "json", expected_stems)
+}
+
+fn remove_stale_files(dir: &Path, extension: &str, expected_stems: &HashSet<String>) -> Result<()> {
     if !dir.exists() {
         return Ok(());
     }
@@ -471,7 +585,11 @@ fn remove_stale_json_files(dir: &Path, expected_stems: &HashSet<String>) -> Resu
             continue;
         }
         let path = entry.path();
-        if path.extension().map(|ext| ext == "json").unwrap_or(false) {
+        if path
+            .extension()
+            .map(|ext| ext == extension)
+            .unwrap_or(false)
+        {
             let stem = path
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().to_string())
@@ -702,10 +820,17 @@ pub(crate) fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<
         fs::create_dir_all(parent)?;
     }
     let bytes = canonical_json_bytes(value)?;
-    let tmp = path.with_extension(format!("json.tmp.{}", uuid::Uuid::now_v7()));
+    atomic_write_bytes(path, "json", &bytes)
+}
+
+fn atomic_write_bytes(path: &Path, extension: &str, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("{extension}.tmp.{}", uuid::Uuid::now_v7()));
     {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
     }
     fs::rename(&tmp, path)?;
@@ -917,6 +1042,125 @@ mod tests {
                 .unwrap(),
             vec!["tag-a".to_string(), "tag-b".to_string()]
         );
+    }
+
+    fn note(body: &str, written_for: Option<&str>) -> SkillNote {
+        SkillNote {
+            body: body.to_string(),
+            written_for: written_for.map(str::to_string),
+            updated_at: 42,
+        }
+    }
+
+    fn note_path(id: &str) -> PathBuf {
+        metadata_dir().join("notes").join(format!("{id}.md"))
+    }
+
+    /// The note file names the skill, and reads back as written, a body
+    /// with its own `---` lines and no final newline included.
+    #[test]
+    fn a_note_file_reads_back_as_written() {
+        let repo = test_repo();
+        let dir = write_skill_dir("group/demo");
+        repo.store.insert_skill(&sample_skill("s1", &dir)).unwrap();
+        let written = note("# Use\n---\nskill: not a header\nend", Some("h1"));
+        repo.store.set_note("s1", &written).unwrap();
+        write_all_from_db_unlocked(&repo.store).unwrap();
+
+        let text = fs::read_to_string(note_path("s1")).unwrap();
+        assert!(
+            text.starts_with("---\nskill: group/demo\nwritten_for: h1\nupdated: 42\n---\n"),
+            "{text}"
+        );
+        assert_eq!(parse_note_file(&text, 0), written);
+    }
+
+    /// A note file edited by hand, without the header, is all note.
+    #[test]
+    fn a_note_file_without_a_header_is_all_body() {
+        assert_eq!(
+            parse_note_file("plain text\n", 7),
+            note_at("plain text\n", None, 7)
+        );
+        assert_eq!(
+            parse_note_file("---\nno end", 7),
+            note_at("---\nno end", None, 7)
+        );
+    }
+
+    fn note_at(body: &str, written_for: Option<&str>, updated_at: i64) -> SkillNote {
+        SkillNote {
+            updated_at,
+            ..note(body, written_for)
+        }
+    }
+
+    /// A new database (another launch after the old one was lost) gets the
+    /// notes back from their files.
+    #[test]
+    fn the_reindex_restores_notes_from_their_files() {
+        let source = test_repo();
+        let dir = write_skill_dir("demo");
+        source
+            .store
+            .insert_skill(&sample_skill("s1", &dir))
+            .unwrap();
+        source
+            .store
+            .set_note("s1", &note("why I use it", Some("h1")))
+            .unwrap();
+        write_all_from_db_unlocked(&source.store).unwrap();
+
+        let restored = SkillStore::new(&central_repo::base_dir().join("restored.db")).unwrap();
+        reindex_from_metadata_unlocked(&restored).unwrap();
+
+        assert_eq!(
+            restored.get_note("s1").unwrap(),
+            Some(note("why I use it", Some("h1")))
+        );
+    }
+
+    /// The files are the record: a note whose file was deleted goes. Until
+    /// a note has ever been written there is no folder, and the database
+    /// keeps what it has.
+    #[test]
+    fn the_reindex_follows_the_notes_folder_only_when_there_is_one() {
+        let repo = test_repo();
+        let dir = write_skill_dir("demo");
+        repo.store.insert_skill(&sample_skill("s1", &dir)).unwrap();
+        write_all_from_db_unlocked(&repo.store).unwrap();
+        repo.store.set_note("s1", &note("kept", None)).unwrap();
+
+        reindex_from_metadata_unlocked(&repo.store).unwrap();
+        assert_eq!(repo.store.get_note("s1").unwrap(), Some(note("kept", None)));
+
+        fs::create_dir_all(metadata_dir().join("notes")).unwrap();
+        reindex_from_metadata_unlocked(&repo.store).unwrap();
+        assert_eq!(repo.store.get_note("s1").unwrap(), None);
+    }
+
+    /// A blank note deletes its file; a skill that went takes its note file
+    /// along at the next metadata write.
+    #[test]
+    fn note_files_go_with_their_note_and_their_skill() {
+        let repo = test_repo();
+        for id in ["s1", "s2"] {
+            let dir = write_skill_dir(id);
+            repo.store.insert_skill(&sample_skill(id, &dir)).unwrap();
+            repo.store.set_note(id, &note("text", None)).unwrap();
+        }
+        write_all_from_db_unlocked(&repo.store).unwrap();
+        assert!(note_path("s1").is_file() && note_path("s2").is_file());
+
+        repo.store.set_note("s1", &note("  \n", None)).unwrap();
+        assert_eq!(repo.store.get_note("s1").unwrap(), None);
+        write_note_unlocked(&repo.store, "s1").unwrap();
+        assert!(!note_path("s1").exists());
+
+        repo.store.delete_skill("s2").unwrap();
+        assert_eq!(repo.store.get_note("s2").unwrap(), None);
+        write_all_from_db_unlocked(&repo.store).unwrap();
+        assert!(!note_path("s2").exists());
     }
 
     #[test]

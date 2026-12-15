@@ -1063,6 +1063,8 @@ pub fn run() {
             commands::skills::detach_local_skill_source,
             commands::skills::get_all_tags,
             commands::skills::set_skill_tags,
+            commands::skills::set_skill_note,
+            commands::skills::confirm_skill_note,
             commands::skills::rename_tag,
             commands::skills::delete_tag,
             commands::skills::cancel_install,

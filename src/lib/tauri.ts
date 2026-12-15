@@ -47,6 +47,11 @@ export interface ManagedSkill {
    * (`ios` for `skills/ios/review`); empty at the top. Unset for other skills.
    */
   repo_folder?: string | null;
+  /** The user's own note on the skill. */
+  note?: string | null;
+  note_updated_at?: number | null;
+  /** The skill's files changed after the note was written. */
+  note_stale?: boolean;
 }
 
 export interface SkillTarget {
@@ -666,6 +671,14 @@ export const batchImportFolder = (folderPath: string) =>
   invoke<BatchImportResult>("batch_import_folder", { folderPath });
 
 export const getAllTags = () => invoke<string[]>("get_all_tags");
+
+/** Save the user's note on a skill; a blank one deletes it. */
+export const setSkillNote = (skillId: string, body: string) =>
+  invoke<void>("set_skill_note", { skillId, body });
+
+/** 「仍然正確」: the note still holds for the skill as it is now. */
+export const confirmSkillNote = (skillId: string) =>
+  invoke<void>("confirm_skill_note", { skillId });
 
 export const setSkillTags = (skillId: string, tags: string[]) =>
   invoke<void>("set_skill_tags", { skillId, tags });

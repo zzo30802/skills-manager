@@ -60,8 +60,11 @@ import { useSkillCalls } from "../hooks/useSkillCalls";
 import { useRepoSkillChanges } from "../hooks/useRepoSkillChanges";
 import { useOptionalApp } from "../context/AppContext";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { SkillNote } from "./SkillNote";
+import { noteDraftChanged } from "../lib/skillNote";
 
-type ContentTab = "local" | "diff" | "source" | "mine" | "author" | "compare" | "files";
+type ContentTab = "notes" | "local" | "diff" | "source" | "mine" | "author" | "compare" | "files";
 
 interface Props {
   skill: ManagedSkill | null;
@@ -95,6 +98,10 @@ interface Props {
   /** Resolves true once the tag is added. */
   onAddTag?: (tag: string) => Promise<boolean>;
   onRemoveTag?: (tag: string) => void;
+  /** Saves the note (blank deletes it); resolves true once saved. */
+  onSaveNote?: (body: string) => Promise<boolean>;
+  /** 「仍然正確」: the note still holds for the skill as it is now. */
+  onConfirmNote?: () => Promise<void>;
 }
 
 export function SkillDetailPanel(props: Props) {
@@ -127,9 +134,45 @@ function SkillDetailPanelContent({
   allTags,
   onAddTag,
   onRemoveTag,
+  onSaveNote,
+  onConfirmNote,
 }: Props & { skill: ManagedSkill }) {
   const { t, i18n } = useTranslation();
-  const [requestedTab, setContentTab] = useState<ContentTab>("local");
+  // A skill with a note opens on it: the note is why the user came back.
+  const [requestedTab, setRequestedTab] = useState<ContentTab>(skill.note ? "notes" : "local");
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  const [noteSaving, setNoteSaving] = useState(false);
+  // Where the user was going when an edited note would have been lost.
+  const [pendingLeave, setPendingLeave] = useState<{ tab: ContentTab } | "close" | null>(null);
+  const noteChanged = noteDraftChanged(noteDraft, skill.note);
+  const setContentTab = (tab: ContentTab) => {
+    if (tab !== "notes" && noteChanged) setPendingLeave({ tab });
+    else setRequestedTab(tab);
+  };
+  const closeSheet = () => {
+    if (noteChanged) setPendingLeave("close");
+    else onClose();
+  };
+  const leaveNote = () => {
+    const leave = pendingLeave;
+    setPendingLeave(null);
+    setNoteDraft(null);
+    if (leave === "close") onClose();
+    else if (leave) setRequestedTab(leave.tab);
+  };
+  const saveNote = async () => {
+    if (noteDraft === null || !onSaveNote) return;
+    if (!noteChanged) {
+      setNoteDraft(null);
+      return;
+    }
+    setNoteSaving(true);
+    try {
+      if (await onSaveNote(noteDraft)) setNoteDraft(null);
+    } finally {
+      setNoteSaving(false);
+    }
+  };
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [doc, setDoc] = useState<SkillDocument | null>(null);
   // Each result remembers the version it was fetched for. An update, or a
@@ -441,6 +484,7 @@ function SkillDetailPanelContent({
   );
 
   const tabs: SegmentedTab<ContentTab>[] = [
+    { key: "notes", label: t("mySkills.note.tab") },
     { key: "local", label: t("mySkills.docTabs.local") },
     ...(supportsSourceDiff
       ? [
@@ -465,7 +509,23 @@ function SkillDetailPanelContent({
   // Documents sit on a white paper; the diff and the file list are panels of
   // their own and stay on the grey background.
   let body: ReactNode;
-  if (contentTab === "diff") {
+  if (contentTab === "notes") {
+    body = (
+      <SkillNote
+        note={skill.note ?? null}
+        updatedAt={skill.note_updated_at ?? null}
+        stale={!!skill.note_stale}
+        draft={noteDraft}
+        saving={noteSaving}
+        editable={!!onSaveNote}
+        onDraftChange={setNoteDraft}
+        onEdit={() => setNoteDraft(skill.note ?? "")}
+        onCancel={() => setNoteDraft(null)}
+        onSave={() => { void saveNote(); }}
+        onConfirm={() => { void onConfirmNote?.(); }}
+      />
+    );
+  } else if (contentTab === "diff") {
     body = activeSourceDiff
       ? <SkillSourceDiffViewer entries={activeSourceDiff.entries} truncated={activeSourceDiff.truncated} />
       : sourceDiffFailed ? unavailablePaper : loadingPaper;
@@ -554,20 +614,32 @@ function SkillDetailPanelContent({
   const sourceShort = shortSourceRef(skill.source_ref);
 
   return (
-    <DetailSheet
-      open={true}
-      title={skill.name}
-      icon={sourceIcon(skill.source_type, "h-[18px] w-[18px]")}
-      subtitle={sourceShort ? `${sourceType} · ${sourceShort}` : sourceType}
-      description={skill.description}
-      meta={meta}
-      actions={actions}
-      aside={aside}
-      onClose={onClose}
-    >
-      <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
-      {body}
-    </DetailSheet>
+    <>
+      <DetailSheet
+        open={true}
+        title={skill.name}
+        icon={sourceIcon(skill.source_type, "h-[18px] w-[18px]")}
+        subtitle={sourceShort ? `${sourceType} · ${sourceShort}` : sourceType}
+        description={skill.description}
+        meta={meta}
+        actions={actions}
+        aside={aside}
+        onClose={closeSheet}
+      >
+        <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
+        {body}
+      </DetailSheet>
+      {/* Over the sheet, which is a layer of its own. */}
+      <ConfirmDialog
+        open={pendingLeave !== null}
+        tone="warning"
+        title={t("mySkills.note.discardTitle")}
+        message={t("mySkills.note.discardMessage")}
+        confirmLabel={t("mySkills.note.discard")}
+        onClose={() => setPendingLeave(null)}
+        onConfirm={async () => leaveNote()}
+      />
+    </>
   );
 }
 

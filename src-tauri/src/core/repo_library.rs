@@ -1467,6 +1467,28 @@ fn records_under(store: &SkillStore, repo_root: &Path) -> Result<Vec<SkillRecord
         .collect())
 }
 
+/// Re-read the content hash of the skills in a clone whose files git just
+/// changed, so a note written for the old content shows as out of date now
+/// rather than at the next launch. A skill that cannot be read keeps its hash.
+pub(crate) fn refresh_hashes_under(store: &SkillStore, repo_root: &Path) -> Result<()> {
+    for mut record in records_under(store, repo_root)? {
+        let dir = Path::new(&record.central_path);
+        if !dir.is_dir() {
+            continue;
+        }
+        match content_hash::hash_directory(dir) {
+            Ok(hash) if record.content_hash.as_deref() != Some(hash.as_str()) => {
+                record.content_hash = Some(hash);
+                record.updated_at = chrono::Utc::now().timestamp_millis();
+                store.upsert_skill(&record)?;
+            }
+            Ok(_) => {}
+            Err(err) => log::warn!("cannot hash {}: {err:#}", record.central_path),
+        }
+    }
+    Ok(())
+}
+
 fn drop_known_repo(rel_path: &str) -> Result<()> {
     let mut file = read_known_repos();
     let key = sync_metadata::path_key(rel_path);
@@ -1544,7 +1566,8 @@ pub struct RelinkReport {
 }
 
 /// Fold `dup`, a record the scan made for the same skill at its new location,
-/// into `record`: tags and presets are combined, agent deployments `record`
+/// into `record`: tags and presets are combined, `dup`'s note is kept when
+/// `record` has none, agent deployments `record`
 /// lacks are taken over, then `dup` goes. No file is touched.
 fn merge_duplicate(store: &SkillStore, record: &SkillRecord, dup: &SkillRecord) -> Result<()> {
     let mut tags = store.get_tags_map()?;
@@ -1555,6 +1578,11 @@ fn merge_duplicate(store: &SkillStore, record: &SkillRecord, dup: &SkillRecord) 
         }
     }
     store.set_tags_for_skill(&record.id, &merged)?;
+    if store.get_note(&record.id)?.is_none() {
+        if let Some(note) = store.get_note(&dup.id)? {
+            store.set_note(&record.id, &note)?;
+        }
+    }
     let presets = store.get_scenarios_for_skill(&record.id)?;
     for preset in store.get_scenarios_for_skill(&dup.id)? {
         if !presets.contains(&preset) {
@@ -2859,6 +2887,29 @@ mod tests {
         skills
     }
 
+    /// Folding a duplicate in keeps the original's own note.
+    #[test]
+    fn a_merged_duplicate_does_not_replace_a_note() {
+        let lib = Library::new();
+        let (_, _, id) = recorded_repo_skill(&lib);
+        let mut dup = lib.store.get_skill_by_id(&id).unwrap().unwrap();
+        dup.id = "dup".to_string();
+        dup.central_path = format!("{}-copy", dup.central_path);
+        lib.store.insert_skill(&dup).unwrap();
+        let note = |body: &str| crate::core::skill_store::SkillNote {
+            body: body.to_string(),
+            written_for: None,
+            updated_at: 1,
+        };
+        lib.store.set_note(&id, &note("mine")).unwrap();
+        lib.store.set_note("dup", &note("theirs")).unwrap();
+        let record = lib.store.get_skill_by_id(&id).unwrap().unwrap();
+
+        merge_duplicate(&lib.store, &record, &dup).unwrap();
+
+        assert_eq!(lib.store.get_note(&id).unwrap(), Some(note("mine")));
+    }
+
     #[cfg(unix)]
     #[test]
     fn relinking_a_renamed_clone_keeps_ids_presets_tags_and_links() {
@@ -2883,6 +2934,12 @@ mod tests {
         lib.store
             .set_tags_for_skill(&dup.id, &["later".to_string()])
             .unwrap();
+        let later_note = crate::core::skill_store::SkillNote {
+            body: "written after the rename".to_string(),
+            written_for: None,
+            updated_at: 5,
+        };
+        lib.store.set_note(&dup.id, &later_note).unwrap();
         let listed = list_repos();
         let old = listed.iter().find(|r| r.rel_path == "skills-ios").unwrap();
         assert!(old.missing);
@@ -2905,6 +2962,7 @@ mod tests {
             lib.store.get_tags_map().unwrap().remove(&id),
             Some(vec!["ios".to_string(), "later".to_string()])
         );
+        assert_eq!(lib.store.get_note(&id).unwrap(), Some(later_note));
         assert_eq!(
             lib.store.get_skill_ids_for_scenario("p1").unwrap(),
             vec![id.clone()]

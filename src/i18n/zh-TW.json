@@ -603,6 +603,22 @@
       "nothing": "沒有可以比對的版本。",
       "sideAuthor": "作者這一版",
       "sideRemote": "遠端這一版"
+    },
+    "note": {
+      "tab": "筆記",
+      "placeholder": "用自己的話寫：什麼時候用、怎麼用、要注意什麼",
+      "saveHint": "⌘Enter 儲存，可用 Markdown",
+      "empty": "還沒有筆記",
+      "write": "寫筆記",
+      "stale": "寫完筆記後 skill 有更新",
+      "stillRight": "仍然正確",
+      "updated": "最後編輯：{{time}}",
+      "edit": "編輯",
+      "discardTitle": "放棄沒儲存的筆記？",
+      "discardMessage": "筆記的修改會遺失。",
+      "discard": "放棄",
+      "saved": "筆記已儲存",
+      "deleted": "筆記已刪除"
     }
   },
   "gitRepos": {

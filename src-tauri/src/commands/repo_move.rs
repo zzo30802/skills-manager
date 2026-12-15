@@ -1080,6 +1080,35 @@ mod tests {
             .expect("only the user's copy deploys to loop/");
     }
 
+    /// A note goes with the skill into the user's repository, and its file
+    /// names the new place; the trial folder's new record has none.
+    #[test]
+    fn a_note_follows_the_skill_into_my_repo() {
+        let fx = Fx::new();
+        let moving = fx.id_of(&fx.loop_dir());
+        crate::commands::skills::set_skill_note_internal(&fx.store, &moving, "loops").unwrap();
+
+        fx.move_to(std::slice::from_ref(&moving), "ios").unwrap();
+
+        let copy_dir = fx.mine.join("ios/loop");
+        let copy = fx.id_of(&copy_dir);
+        assert_eq!(copy, moving);
+        assert_eq!(fx.store.get_note(&copy).unwrap().unwrap().body, "loops");
+        assert_eq!(fx.store.get_note(&fx.id_of(&fx.loop_dir())).unwrap(), None);
+        let place = copy_dir
+            .strip_prefix(central_repo::skills_dir())
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let file = central_repo::skills_dir().join(format!(".skills-manager/notes/{copy}.md"));
+        assert!(
+            fs::read_to_string(file)
+                .unwrap()
+                .contains(&format!("skill: {place}\n")),
+            "{place}"
+        );
+    }
+
     #[test]
     fn only_git_repo_skills_are_marked_as_moved() {
         let fx = Fx::new();

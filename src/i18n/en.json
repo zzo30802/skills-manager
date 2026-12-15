@@ -603,6 +603,22 @@
       "nothing": "Nothing to compare with.",
       "sideAuthor": "Author's version",
       "sideRemote": "Remote version"
+    },
+    "note": {
+      "tab": "Notes",
+      "placeholder": "In your own words: when to use it, how, and what to watch for.",
+      "saveHint": "⌘Enter to save. Markdown works.",
+      "empty": "No notes yet",
+      "write": "Write a note",
+      "stale": "The skill has changed since this note was written",
+      "stillRight": "Still right",
+      "updated": "Edited {{time}}",
+      "edit": "Edit",
+      "discardTitle": "Discard the unsaved note?",
+      "discardMessage": "Your changes to the note will be lost.",
+      "discard": "Discard",
+      "saved": "Note saved",
+      "deleted": "Note deleted"
     }
   },
   "gitRepos": {

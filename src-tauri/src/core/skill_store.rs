@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -36,6 +36,22 @@ pub struct SkillRecord {
     pub update_status: String,
     pub last_checked_at: Option<i64>,
     pub last_check_error: Option<String>,
+}
+
+/// The user's own note on a skill. `written_for` is the skill's content hash
+/// when the note was saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillNote {
+    pub body: String,
+    pub written_for: Option<String>,
+    pub updated_at: i64,
+}
+
+impl SkillNote {
+    /// The skill has changed since the note was written.
+    pub fn is_stale(&self, content_hash: Option<&str>) -> bool {
+        matches!((self.written_for.as_deref(), content_hash), (Some(a), Some(b)) if a != b)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1298,6 +1314,64 @@ impl SkillStore {
             map.entry(row.0).or_default().push(row.1);
         }
         Ok(map)
+    }
+
+    /// Every skill's note, by skill id.
+    pub fn get_notes_map(&self) -> Result<std::collections::HashMap<String, SkillNote>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT skill_id, body, written_for, updated_at FROM skill_notes")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                SkillNote {
+                    body: row.get(1)?,
+                    written_for: row.get(2)?,
+                    updated_at: row.get(3)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn get_note(&self, skill_id: &str) -> Result<Option<SkillNote>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT body, written_for, updated_at FROM skill_notes WHERE skill_id = ?1",
+                params![skill_id],
+                |row| {
+                    Ok(SkillNote {
+                        body: row.get(0)?,
+                        written_for: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Store a note, or delete it when its body is blank.
+    pub fn set_note(&self, skill_id: &str, note: &SkillNote) -> Result<()> {
+        if note.body.trim().is_empty() {
+            return self.delete_note(skill_id);
+        }
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO skill_notes (skill_id, body, written_for, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![skill_id, note.body, note.written_for, note.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_note(&self, skill_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM skill_notes WHERE skill_id = ?1",
+            params![skill_id],
+        )?;
+        Ok(())
     }
 
     /// Globally rename a tag across every skill that carries it. Returns the

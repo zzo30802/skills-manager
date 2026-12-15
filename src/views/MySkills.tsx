@@ -39,6 +39,7 @@ import { useMultiSelect } from "../hooks/useMultiSelect";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { TagRenameDialog } from "../components/TagRenameDialog";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
+import { SkillSummaryLine } from "../components/SkillNote";
 import { MultiSelectToolbar } from "../components/MultiSelectToolbar";
 import { BatchTagDialog } from "../components/BatchTagDialog";
 import { BatchSyncAgentDialog } from "../components/BatchSyncAgentDialog";
@@ -368,6 +369,7 @@ export function MySkills() {
         displayName,
         centralDirName(skill),
         skill.description,
+        skill.note,
       ]);
       if (!matchesSearch) return false;
 
@@ -1138,6 +1140,28 @@ export function MySkills() {
     }
   };
 
+  /** Resolves true when the note was saved. */
+  const handleSaveNote = async (skill: ManagedSkill, body: string): Promise<boolean> => {
+    try {
+      await api.setSkillNote(skill.id, body);
+      toast.success(t(body.trim() ? "mySkills.note.saved" : "mySkills.note.deleted"));
+      await refreshManagedSkills();
+      return true;
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+      return false;
+    }
+  };
+
+  const handleConfirmNote = async (skill: ManagedSkill) => {
+    try {
+      await api.confirmSkillNote(skill.id);
+      await refreshManagedSkills();
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+    }
+  };
+
   const handleRemoveTag = async (skill: ManagedSkill, tagToRemove: string) => {
     try {
       await api.setSkillTags(skill.id, skill.tags.filter((t) => t !== tagToRemove));
@@ -1882,9 +1906,7 @@ export function MySkills() {
                   </div>
 
                   <div className="px-3.5 pb-3">
-                    <p className="text-[13px] leading-[18px] text-muted truncate">
-                      {skill.description || "—"}
-                    </p>
+                    <SkillSummaryLine skill={skill} className="text-[13px] leading-[18px] text-muted" />
                     {((badge && !showUpdatePill) ||
                       conflictIds.has(skill.id) ||
                       uncommittedIds.has(skill.id) ||
@@ -2062,9 +2084,7 @@ export function MySkills() {
                   {displayName}
                 </h3>
 
-                <p className="min-w-0 flex-1 truncate text-[13px] text-muted">
-                  {skill.description || "—"}
-                </p>
+                <SkillSummaryLine skill={skill} className="min-w-0 flex-1 text-[13px] text-muted" />
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {skill.tags.map((tag) => (
@@ -2236,6 +2256,8 @@ export function MySkills() {
         allTags={allTags}
         onAddTag={selectedSkill ? (tag) => handleAddTag(selectedSkill, tag) : undefined}
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
+        onSaveNote={selectedSkill ? (body) => handleSaveNote(selectedSkill, body) : undefined}
+        onConfirmNote={selectedSkill ? () => handleConfirmNote(selectedSkill) : undefined}
       />
 
       <ConfirmDialog

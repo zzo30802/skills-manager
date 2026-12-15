@@ -600,3 +600,147 @@ describe("SkillDetailPanel for a Git project skill", () => {
     expect(document.body.textContent).not.toContain("skills-ios · dev");
   });
 });
+
+describe("SkillDetailPanel notes", () => {
+  const noted: ManagedSkill = { ...skill, note: "# Use for X\nthen Y", note_updated_at: 1, note_stale: false };
+
+  async function renderNotes(
+    target: ManagedSkill,
+    handlers: {
+      onClose?: () => void;
+      onSaveNote?: (body: string) => Promise<boolean>;
+      onConfirmNote?: () => Promise<void>;
+    } = {}
+  ) {
+    await act(async () =>
+      root.render(
+        <SkillDetailPanel
+          skill={target}
+          onClose={handlers.onClose ?? (() => {})}
+          isActivePreset={false}
+          onSaveNote={handlers.onSaveNote ?? (() => Promise.resolve(true))}
+          onConfirmNote={handlers.onConfirmNote}
+        />
+      )
+    );
+  }
+
+  function button(label: string): HTMLButtonElement {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent === label);
+    expect(found, label).toBeDefined();
+    return found!;
+  }
+
+  function editor(): HTMLTextAreaElement {
+    return document.body.querySelector<HTMLTextAreaElement>("textarea")!;
+  }
+
+  async function type(value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(editor(), value);
+      editor().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("opens on the note when there is one, else on SKILL.md", async () => {
+    await renderNotes(noted);
+    expect(tab("mySkills.note.tab").getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector("[data-testid=markdown]")?.textContent).toBe("# Use for X\nthen Y");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await renderNotes(skill);
+    expect(tab("mySkills.docTabs.local").getAttribute("aria-selected")).toBe("true");
+    await act(async () => tab("mySkills.note.tab").click());
+    expect(document.body.textContent).toContain("mySkills.note.empty");
+  });
+
+  it("saves what was typed, with the button or ⌘Enter, and closes the editor once saved", async () => {
+    const onSaveNote = vi.fn(() => Promise.resolve(true));
+    await renderNotes(noted, { onSaveNote });
+    await act(async () => button("mySkills.note.edit").click());
+    expect(editor().value).toBe("# Use for X\nthen Y");
+
+    await type("new text");
+    await act(async () => button("common.save").click());
+    expect(onSaveNote).toHaveBeenCalledWith("new text");
+    expect(document.body.querySelector("textarea")).toBeNull();
+
+    await act(async () => button("mySkills.note.edit").click());
+    await type("by keyboard");
+    await act(async () => {
+      editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    expect(onSaveNote).toHaveBeenLastCalledWith("by keyboard");
+  });
+
+  it("keeps the editor open when saving fails, and saves nothing unchanged", async () => {
+    const onSaveNote = vi.fn(() => Promise.resolve(false));
+    await renderNotes(noted, { onSaveNote });
+    await act(async () => button("mySkills.note.edit").click());
+    await act(async () => button("common.save").click());
+    expect(onSaveNote).not.toHaveBeenCalled();
+    expect(document.body.querySelector("textarea")).toBeNull();
+
+    await act(async () => button("mySkills.note.edit").click());
+    await type("lost?");
+    await act(async () => button("common.save").click());
+    expect(onSaveNote).toHaveBeenCalledWith("lost?");
+    expect(editor().value).toBe("lost?");
+  });
+
+  it("cancels without saving", async () => {
+    const onSaveNote = vi.fn(() => Promise.resolve(true));
+    await renderNotes(skill, { onSaveNote });
+    await act(async () => tab("mySkills.note.tab").click());
+    await act(async () => button("mySkills.note.write").click());
+    await type("draft");
+    await act(async () => button("common.cancel").click());
+    expect(onSaveNote).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("mySkills.note.empty");
+  });
+
+  it("asks before closing or leaving the tab with an unsaved note", async () => {
+    const onClose = vi.fn();
+    await renderNotes(noted, { onClose });
+    // Nothing typed: closes at once.
+    await act(async () => button("mySkills.note.edit").click());
+    await act(async () => document.body.querySelector<HTMLButtonElement>("header button:last-child")!.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await type("half written");
+    await act(async () => document.body.querySelector<HTMLButtonElement>("header button:last-child")!.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("mySkills.note.discardTitle");
+    await act(async () => button("common.cancel").click());
+    expect(editor().value).toBe("half written");
+
+    await act(async () => tab("mySkills.docTabs.local").click());
+    expect(tab("mySkills.note.tab").getAttribute("aria-selected")).toBe("true");
+    await act(async () => button("mySkills.note.discard").click());
+    expect(tab("mySkills.docTabs.local").getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => tab("mySkills.note.tab").click());
+    expect(document.body.querySelector("textarea")).toBeNull();
+    await act(async () => button("mySkills.note.edit").click());
+    await type("again");
+    await act(async () => document.body.querySelector<HTMLButtonElement>("header button:last-child")!.click());
+    await act(async () => button("mySkills.note.discard").click());
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("says when the skill changed after the note, and confirms it still holds", async () => {
+    const onConfirmNote = vi.fn(() => Promise.resolve());
+    await renderNotes({ ...noted, note_stale: true }, { onConfirmNote });
+    expect(document.body.querySelector("[role=status]")?.textContent).toContain("mySkills.note.stale");
+    await act(async () => button("mySkills.note.stillRight").click());
+    expect(onConfirmNote).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await renderNotes(noted);
+    expect(document.body.querySelector("[role=status]")).toBeNull();
+  });
+});

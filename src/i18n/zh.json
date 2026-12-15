@@ -603,6 +603,22 @@
       "nothing": "没有可以比对的版本。",
       "sideAuthor": "作者这一版",
       "sideRemote": "远端这一版"
+    },
+    "note": {
+      "tab": "笔记",
+      "placeholder": "用自己的话写：什么时候用、怎么用、要注意什么",
+      "saveHint": "⌘Enter 保存，可用 Markdown",
+      "empty": "还没有笔记",
+      "write": "写笔记",
+      "stale": "写完笔记后 skill 有更新",
+      "stillRight": "仍然正确",
+      "updated": "最后编辑：{{time}}",
+      "edit": "编辑",
+      "discardTitle": "放弃未保存的笔记？",
+      "discardMessage": "笔记的修改会丢失。",
+      "discard": "放弃",
+      "saved": "笔记已保存",
+      "deleted": "笔记已删除"
     }
   },
   "gitRepos": {

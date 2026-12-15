@@ -14,6 +14,8 @@ const app = vi.hoisted(() => ({
   sourceUpdates: [] as RepoSourceUpdates[],
   viewedPreset: null as { id: string; name: string } | null,
   openSkillDetailById: vi.fn(),
+  detailSkillId: null as string | null,
+  refreshManagedSkills: vi.fn(),
 }));
 
 // Any call the page makes on load resolves to nothing. The calls a test looks
@@ -24,6 +26,17 @@ const tauri = vi.hoisted(() => ({
   replaceSkillInPreset: vi.fn(),
   removeSkillFromPreset: vi.fn(),
   getPresetSkillOrder: vi.fn(),
+  setSkillNote: vi.fn(),
+  confirmSkillNote: vi.fn(),
+  // Read by the detail sheet, which imports them by name.
+  getSkillCalls: vi.fn(),
+  getRepoSkillChanges: vi.fn(),
+  getSkillDocument: vi.fn(),
+  getSourceSkillDocument: vi.fn(),
+  getSkillSourceDiff: vi.fn(),
+  listSkillFiles: vi.fn(),
+  readSkillFile: vi.fn(),
+  revealSkillFolder: vi.fn(),
 }));
 vi.mock("../lib/tauri", () =>
   new Proxy(tauri, {
@@ -46,8 +59,8 @@ vi.mock("react-i18next", () => {
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
 }));
-vi.mock("../context/AppContext", () => ({
-  useApp: () =>
+vi.mock("../context/AppContext", () => {
+  const useApp = () =>
     new Proxy(app as Record<string, unknown>, {
       get: (target, key) => {
         if (key in target) return target[key as string];
@@ -55,8 +68,10 @@ vi.mock("../context/AppContext", () => ({
         if (["activePreset", "detailSkillId"].includes(String(key))) return null;
         return vi.fn().mockResolvedValue(undefined);
       },
-    }),
-}));
+    });
+  // The detail sheet reads the same context.
+  return { useApp, useOptionalApp: useApp };
+});
 
 const skill = (id: string): ManagedSkill =>
   ({
@@ -86,6 +101,10 @@ beforeEach(() => {
   for (const mock of Object.values(tauri)) mock.mockReset().mockResolvedValue(undefined);
   tauri.getPresetSkillOrder.mockResolvedValue([]);
   app.openSkillDetailById.mockReset();
+  app.refreshManagedSkills.mockReset().mockResolvedValue(undefined);
+  app.detailSkillId = null;
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
   vi.mocked(toast.warning).mockClear();
   view.grouped = false;
   app.viewedPreset = null;
@@ -549,5 +568,106 @@ describe("MySkills", () => {
     expect(moveAction()).toBe(false);
     await act(async () => card("other").click());
     expect(moveAction()).toBe(true);
+  });
+});
+
+describe("notes in the library", () => {
+  const noted = (id: string, note: string, stale = false): ManagedSkill =>
+    ({ ...skill(id), description: `${id} by the author`, note, note_updated_at: 1, note_stale: stale }) as ManagedSkill;
+
+  const cardOf = (name: string) => {
+    let el: HTMLElement | null = [...container.querySelectorAll<HTMLElement>("h3")].find((h) => h.textContent === name) ?? null;
+    while (el && !el.querySelector("[data-testid^=note], p")) el = el.parentElement;
+    return el!;
+  };
+
+  it.each(["grid", "list"])("shows a note's first line in place of the description, in the %s view", async (mode) => {
+    view.mode = mode;
+    app.repoStatuses = [];
+    app.managedSkills = [noted("tdd", "## Red, green, refactor\nmore"), noted("old", "- outdated", true), skill("plain")];
+    await render();
+    expect(cardOf("tdd").textContent).toContain("Red, green, refactor");
+    expect(cardOf("tdd").textContent).not.toContain("tdd by the author");
+    expect(cardOf("tdd").querySelector("[data-testid=note]")).not.toBeNull();
+    expect(cardOf("old").querySelector("[data-testid=note-stale]")).not.toBeNull();
+    expect(cardOf("old").querySelector("[title='mySkills.note.stale']")).not.toBeNull();
+    expect(cardOf("plain").querySelector("[data-testid^=note]")).toBeNull();
+  });
+
+  it("finds a skill by its note", async () => {
+    view.mode = "list";
+    app.repoStatuses = [];
+    app.managedSkills = [noted("tdd", "use before any feature work"), skill("other")];
+    await render();
+    const search = container.querySelector<HTMLInputElement>("input[placeholder='mySkills.searchPlaceholder']")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(search, "feature work");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const names = [...container.querySelectorAll("h3")].map((h) => h.textContent);
+    expect(names).toContain("tdd");
+    expect(names).not.toContain("other");
+  });
+
+  it("saves a note from the detail sheet and reloads the library", async () => {
+    app.repoStatuses = [];
+    app.managedSkills = [skill("tdd")];
+    app.detailSkillId = "tdd";
+    await render();
+    const buttons = () => [...document.body.querySelectorAll<HTMLButtonElement>("button")];
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.tab")!.click());
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.write")!.click());
+    const editor = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(editor, "my words");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => buttons().find((b) => b.textContent === "common.save")!.click());
+    expect(tauri.setSkillNote).toHaveBeenCalledWith("tdd", "my words");
+    expect(toast.success).toHaveBeenCalledWith("mySkills.note.saved");
+    expect(app.refreshManagedSkills).toHaveBeenCalled();
+    expect(document.body.querySelector("textarea")).toBeNull();
+  });
+
+  it("keeps the editor and shows the error when saving fails", async () => {
+    app.repoStatuses = [];
+    app.managedSkills = [skill("tdd")];
+    app.detailSkillId = "tdd";
+    tauri.setSkillNote.mockRejectedValue("disk full");
+    await render();
+    const buttons = () => [...document.body.querySelectorAll<HTMLButtonElement>("button")];
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.tab")!.click());
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.write")!.click());
+    const editor = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(editor, "x");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => buttons().find((b) => b.textContent === "common.save")!.click());
+    expect(toast.error).toHaveBeenCalledWith("disk full");
+    expect(document.body.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("deleting a note says so, and 「仍然正確」 confirms it", async () => {
+    app.repoStatuses = [];
+    app.managedSkills = [noted("tdd", "old words", true)];
+    app.detailSkillId = "tdd";
+    await render();
+    const buttons = () => [...document.body.querySelectorAll<HTMLButtonElement>("button")];
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.stillRight")!.click());
+    expect(tauri.confirmSkillNote).toHaveBeenCalledWith("tdd");
+    await act(async () => buttons().find((b) => b.textContent === "mySkills.note.edit")!.click());
+    const editor = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(editor, "  ");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => buttons().find((b) => b.textContent === "common.save")!.click());
+    expect(tauri.setSkillNote).toHaveBeenCalledWith("tdd", "  ");
+    expect(toast.success).toHaveBeenCalledWith("mySkills.note.deleted");
   });
 });
