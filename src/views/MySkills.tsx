@@ -50,6 +50,8 @@ import { SkillTagEditor } from "../components/SkillTagEditor";
 import { MoveToRepoDialog } from "../components/MoveToRepoDialog";
 import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
+import { myRepoSkillIds } from "../lib/myRepos";
+import { MY_GIT_ACCOUNTS_KEY } from "../components/MyAccountsSetting";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import type {
   ManagedSkill,
@@ -193,6 +195,20 @@ export function MySkills() {
     [repoStatuses]
   );
   const authorUpdateIds = useMemo(() => skillsWithAuthorUpdates(sourceUpdates), [sourceUpdates]);
+  // Whether the user named their accounts: only then does a clone know whose it is.
+  const [hasAccounts, setHasAccounts] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api
+      .getSettings(MY_GIT_ACCOUNTS_KEY)
+      .then((accounts) => { if (live) setHasAccounts(!!accounts?.trim()); })
+      .catch(() => { if (live) setHasAccounts(false); });
+    return () => { live = false; };
+  }, []);
+  const mySkillIds = useMemo(
+    () => myRepoSkillIds(skills, repoStatuses, hasAccounts),
+    [skills, repoStatuses, hasAccounts]
+  );
   const [viewMode, setViewMode, groupBySource, setGroupBySource] = useSkillViewMode();
   // Grouping is a view preference, so it persists; which groups are open is
   // session state, because a group the user expanded once is not a statement
@@ -1737,6 +1753,7 @@ export function MySkills() {
           {sourceRows.map((row) => {
             if (row.kind === "group") {
               const label = row.label || t("mySkills.sourcePicker.unknownSource");
+              const mine = row.skills.length > 0 && row.skills.every((skill) => mySkillIds.has(skill.id));
               const header = (
                 <>
                   {row.expanded ? (
@@ -1748,6 +1765,11 @@ export function MySkills() {
                   <span className="shrink-0 text-[11px] font-medium text-faint">
                     {row.skills.length}
                   </span>
+                  {mine && row.depth === 0 && (
+                    <span className="shrink-0 rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                      {t("gitRepos.mine")}
+                    </span>
+                  )}
                 </>
               );
               const layout =
@@ -1757,7 +1779,11 @@ export function MySkills() {
                 <div
                   key={`group-${row.key}`}
                   data-testid="source-header"
-                  className={cn("flex items-center gap-2", viewMode === "grid" && "col-span-full")}
+                  className={cn(
+                    "flex items-center gap-2",
+                    viewMode === "grid" && "col-span-full",
+                    mine && "app-mine rounded-lg pr-1"
+                  )}
                   // A folder sits under its repo, one step in per level.
                   style={row.depth > 0 ? { paddingLeft: `${row.depth * 16}px` } : undefined}
                 >
@@ -1829,6 +1855,7 @@ export function MySkills() {
                 <div
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    mySkillIds.has(skill.id) && "app-mine",
                     isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
                     isRepoMissingSkill(skill) && "opacity-60"
                   )}
@@ -2042,6 +2069,7 @@ export function MySkills() {
               <div
                 className={cn(
                   "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  mySkillIds.has(skill.id) && "app-mine",
                   isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
                     isRepoMissingSkill(skill) && "opacity-60"
                 )}

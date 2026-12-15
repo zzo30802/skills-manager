@@ -28,6 +28,7 @@ const tauri = vi.hoisted(() => ({
   getPresetSkillOrder: vi.fn(),
   setSkillNote: vi.fn(),
   confirmSkillNote: vi.fn(),
+  getSettings: vi.fn(),
   // Read by the detail sheet, which imports them by name.
   getSkillCalls: vi.fn(),
   getRepoSkillChanges: vi.fn(),
@@ -669,5 +670,66 @@ describe("notes in the library", () => {
     await act(async () => buttons().find((b) => b.textContent === "common.save")!.click());
     expect(tauri.setSkillNote).toHaveBeenCalledWith("tdd", "  ");
     expect(toast.success).toHaveBeenCalledWith("mySkills.note.deleted");
+  });
+});
+
+describe("my own repositories", () => {
+  const inClone = (id: string, repo: string): ManagedSkill => ({
+    ...skill(id),
+    central_path: `/lib/skills/${repo}/skillevol/${id}`,
+    source_subpath: `skillevol/${id}`,
+    repo_folder: "skillevol",
+  });
+
+  beforeEach(() => {
+    tauri.getSettings.mockResolvedValue("zzo30802");
+    app.managedSkills = [inClone("loop", "general"), inClone("tdd", "agents")];
+    app.repoStatuses = [
+      { rel_path: "general", others: false, missing: false, changed_skill_ids: [] },
+      { rel_path: "agents", others: true, missing: false, changed_skill_ids: [] },
+    ];
+  });
+
+  const itemOf = (name: string) => {
+    let el: HTMLElement | null = [...container.querySelectorAll<HTMLElement>("h3")].find((h) => h.textContent === name) ?? null;
+    while (el && !el.classList.contains("app-panel")) el = el.parentElement;
+    return el!;
+  };
+
+  it.each(["grid", "list"])("marks the skills of my clones, in the %s view", async (mode) => {
+    view.mode = mode;
+    await render();
+    expect(tauri.getSettings).toHaveBeenCalledWith("my_git_accounts");
+    expect(itemOf("loop").classList.contains("app-mine")).toBe(true);
+    expect(itemOf("tdd").classList.contains("app-mine")).toBe(false);
+  });
+
+  it("marks my clone's source header as mine, and its folders without the word", async () => {
+    view.mode = "list";
+    view.grouped = true;
+    await render();
+    const headers = () => [...container.querySelectorAll<HTMLElement>("[data-testid='source-header']")];
+    for (const header of headers()) {
+      const button = header.querySelector<HTMLButtonElement>("button");
+      if (button?.getAttribute("aria-expanded") === "false") await act(async () => button.click());
+    }
+    const byText = (start: string) => headers().find((h) => h.textContent?.startsWith(start))!;
+    expect(byText("general").classList.contains("app-mine")).toBe(true);
+    expect(byText("general").textContent).toContain("gitRepos.mine");
+    expect(byText("agents").classList.contains("app-mine")).toBe(false);
+    expect(byText("agents").textContent).not.toContain("gitRepos.mine");
+    const folders = headers().filter((h) => h.style.paddingLeft === "16px");
+    expect(folders).toHaveLength(2);
+    const myFolder = folders.find((h) => h.classList.contains("app-mine"));
+    expect(myFolder).toBeDefined();
+    expect(myFolder!.textContent).not.toContain("gitRepos.mine");
+  });
+
+  it("marks nothing before my accounts are set", async () => {
+    tauri.getSettings.mockResolvedValue("  ");
+    view.mode = "grid";
+    await render();
+    expect(container.querySelector(".app-mine")).toBeNull();
+    expect(container.textContent).not.toContain("gitRepos.mine");
   });
 });

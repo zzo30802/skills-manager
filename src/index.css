@@ -113,6 +113,20 @@
     @apply rounded-xl border border-border-subtle bg-surface;
   }
 
+  /* A skill or source header from one of the user's own repositories
+     (「我的」): a violet tint over its own background, and a bar on the left.
+     A background image, so the background colour and its hover stay; a
+     pseudo-element, so the cards' shadow-card does not replace it. */
+  .app-mine {
+    @apply relative;
+    background-image: linear-gradient(theme("colors.violet.500 / 7%"), theme("colors.violet.500 / 7%"));
+  }
+
+  .app-mine::before {
+    @apply pointer-events-none absolute bottom-2 left-0 top-2 w-[3px] rounded-full bg-violet-500;
+    content: "";
+  }
+
   .app-panel-muted {
     @apply rounded-xl border border-border-subtle bg-bg-secondary;
   }
