@@ -704,8 +704,8 @@ describe("my own repositories", () => {
     expect(itemOf("tdd").classList.contains("app-mine")).toBe(false);
   });
 
-  it("marks my clone's source header as mine, and its folders without the word", async () => {
-    view.mode = "list";
+  it.each(["grid", "list"])("puts my clone's header, folders and skills on one block, in the %s view", async (mode) => {
+    view.mode = mode;
     view.grouped = true;
     await render();
     const headers = () => [...container.querySelectorAll<HTMLElement>("[data-testid='source-header']")];
@@ -713,16 +713,17 @@ describe("my own repositories", () => {
       const button = header.querySelector<HTMLButtonElement>("button");
       if (button?.getAttribute("aria-expanded") === "false") await act(async () => button.click());
     }
-    const byText = (start: string) => headers().find((h) => h.textContent?.startsWith(start))!;
-    expect(byText("general").classList.contains("app-mine")).toBe(true);
-    expect(byText("general").textContent).toContain("gitRepos.mine");
-    expect(byText("agents").classList.contains("app-mine")).toBe(false);
-    expect(byText("agents").textContent).not.toContain("gitRepos.mine");
-    const folders = headers().filter((h) => h.style.paddingLeft === "16px");
-    expect(folders).toHaveLength(2);
-    const myFolder = folders.find((h) => h.classList.contains("app-mine"));
-    expect(myFolder).toBeDefined();
-    expect(myFolder!.textContent).not.toContain("gitRepos.mine");
+    const blocks = [...container.querySelectorAll<HTMLElement>("[data-testid='my-repo']")];
+    expect(blocks).toHaveLength(1);
+    const [block] = blocks;
+    expect(block.classList.contains("app-mine")).toBe(true);
+    const inside = [...block.querySelectorAll<HTMLElement>("[data-testid='source-header']")];
+    expect(inside.map((h) => h.textContent)).toEqual(["general1gitRepos.mine", "skillevol1"]);
+    expect(block.contains(itemOf("loop"))).toBe(true);
+    expect(block.contains(itemOf("tdd"))).toBe(false);
+    // The block carries the mark: nothing inside it is marked again.
+    expect(block.querySelectorAll(".app-mine")).toHaveLength(0);
+    expect(headers().find((h) => h.textContent?.startsWith("agents"))!.textContent).not.toContain("gitRepos.mine");
   });
 
   it("marks nothing before my accounts are set", async () => {

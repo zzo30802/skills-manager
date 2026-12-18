@@ -50,7 +50,7 @@ import { SkillTagEditor } from "../components/SkillTagEditor";
 import { MoveToRepoDialog } from "../components/MoveToRepoDialog";
 import { BACKUP_ENABLED } from "../lib/features";
 import * as api from "../lib/tauri";
-import { myRepoSkillIds } from "../lib/myRepos";
+import { isMyRepoHeader, myRepoSkillIds, segmentMyRepos } from "../lib/myRepos";
 import { MY_GIT_ACCOUNTS_KEY } from "../components/MyAccountsSetting";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import type {
@@ -1479,6 +1479,510 @@ export function MySkills() {
       inPreset: viewedPreset ? other.preset_ids.includes(viewedPreset.id) : false,
     }));
 
+  // One row of the list: a Source or folder header, or a skill.
+  const renderSourceRow = (row: SkillListRow) => {
+    if (row.kind === "group") {
+      const label = row.label || t("mySkills.sourcePicker.unknownSource");
+      const mine = row.depth === 0 && isMyRepoHeader(row, mySkillIds);
+      const header = (
+        <>
+          {row.expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="truncate">{label}</span>
+          <span className="shrink-0 text-[11px] font-medium text-faint">
+            {row.skills.length}
+          </span>
+          {mine && (
+            <span className="shrink-0 rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+              {t("gitRepos.mine")}
+            </span>
+          )}
+        </>
+      );
+      const layout =
+        "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-[12px] font-semibold text-muted";
+
+      return (
+        <div
+          key={`group-${row.key}`}
+          data-testid="source-header"
+          className={cn(
+            "flex items-center gap-2",
+            viewMode === "grid" && "col-span-full"
+          )}
+          // A folder sits under its repo, one step in per level.
+          style={row.depth > 0 ? { paddingLeft: `${row.depth * 16}px` } : undefined}
+        >
+          {/* A search forces every source open, so folding is not
+              available and a toggle would be a button that cannot do
+              anything. It is a plain row until the query is cleared. */}
+          {row.collapsible ? (
+            <button
+              onClick={() =>
+                setGroupOpen((prev) => ({ ...prev, [row.key]: !row.expanded }))
+              }
+              aria-expanded={row.expanded}
+              className={cn(layout, "transition-colors hover:bg-surface-hover hover:text-secondary")}
+            >
+              {header}
+            </button>
+          ) : (
+            <div className={layout}>{header}</div>
+          )}
+          {viewedPreset && (() => {
+            const on = row.skills.filter((skill) => skill.preset_ids.includes(viewedPreset.id)).length;
+            const allOn = on === row.skills.length;
+            return (
+              <ToggleSwitch
+                checked={allOn}
+                mixed={on > 0 && !allOn}
+                loading={groupToggling === row.key}
+                disabled={(groupToggling !== null && groupToggling !== row.key) || batchToggling}
+                onChange={() => void handleToggleGroup(row.key, row.skills)}
+                title={allOn ? t("mySkills.groupToggle.disableAll") : t("mySkills.groupToggle.enableAll")}
+                className="mr-1"
+              />
+            );
+          })()}
+        </div>
+      );
+    }
+
+    const skill = row.skill;
+    const enabledInPreset = viewedPreset
+      ? skill.preset_ids.includes(viewedPreset.id)
+      : false;
+    const badge = statusBadge(skill);
+    const hasUpdate =
+      skill.update_status === "update_available" && canRefresh(skill);
+    // The header pill is hidden in multi-select, so the body badge has to
+    // take over — otherwise the update state vanishes entirely.
+    const showUpdatePill = hasUpdate && !isMultiSelect;
+    const isMissingLocalSource =
+      skill.update_status === "source_missing"
+      && (skill.source_type === "local" || skill.source_type === "import");
+    const displayName = skillDisplayNames.get(skill.id) || skill.name;
+
+    if (viewMode === "grid") {
+      return (
+        <SortableSkillItem
+          key={skill.id}
+          id={skill.id}
+          disabled={!canDrag}
+          className={
+            tagEditSkillId === skill.id || menuSkillId === skill.id
+              ? "relative z-30"
+              : undefined
+          }
+          handleTitle={t("mySkills.dragToReorder")}
+          handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 active:cursor-grabbing"
+        >
+        {(dragHandle) => (
+        <div
+          className={cn(
+            "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+            !groupBySource && mySkillIds.has(skill.id) && "app-mine",
+            isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
+            isRepoMissingSkill(skill) && "opacity-60"
+          )}
+          onClick={() =>
+            isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
+          }
+        >
+          {deletingIds.has(skill.id) && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-surface/70 backdrop-blur-[1px]">
+              <Loader2 className="h-5 w-5 animate-spin text-muted" />
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-1.5">
+            {/* Fixed-width slot: status dot / drag handle on hover / checkbox in multi-select */}
+            <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+              {isMultiSelect ? (
+                selectedIds.has(skill.id)
+                  ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
+                  : <Square className="h-3.5 w-3.5 text-faint" />
+              ) : (
+                <>
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full transition-opacity",
+                      canDrag && "group-hover:opacity-0",
+                      enabledInPreset
+                        ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
+                        : "bg-surface-active"
+                    )}
+                    title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
+                  />
+                  {dragHandle}
+                </>
+              )}
+            </div>
+            <h3
+              className="flex-1 truncate text-[14px] font-semibold text-primary group-hover:text-accent-light"
+              title={displayName}
+            >
+              {displayName}
+            </h3>
+            {showUpdatePill && (
+              <button
+                onClick={(e) => { e.stopPropagation(); handleRefreshSkill(skill); }}
+                disabled={updatingSkillId === skill.id}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 outline-none transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-400"
+                title={refreshLabel(skill)}
+              >
+                <RotateCcw className={cn("h-2.5 w-2.5", updatingSkillId === skill.id && "animate-spin")} />
+                {t("mySkills.updateActions.update")}
+              </button>
+            )}
+            {!isMultiSelect && (
+              <>
+                <CardActionMenu
+                  label={t("mySkills.moreActions")}
+                  onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
+                  className={cn(
+                    "transition-opacity",
+                    menuSkillId === skill.id
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100"
+                  )}
+                  actions={skillMenuActions(skill)}
+                />
+                <ToggleSwitch
+                  checked={enabledInPreset}
+                  disabled={!viewedPreset}
+                  onChange={() => handleTogglePreset(skill)}
+                  title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
+                />
+              </>
+            )}
+          </div>
+
+          <div className="px-3.5 pb-3">
+            <SkillSummaryLine skill={skill} className="text-[13px] leading-[18px] text-muted" />
+            {((badge && !showUpdatePill) ||
+              conflictIds.has(skill.id) ||
+              uncommittedIds.has(skill.id) ||
+              authorUpdateIds.has(skill.id)) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {uncommittedIds.has(skill.id) && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                    className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[13px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+                    title={t("mySkills.repo.uncommittedHint")}
+                  >
+                    {t("mySkills.repo.uncommitted")}
+                  </button>
+                )}
+                {authorUpdateIds.has(skill.id) && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+                    className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[13px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
+                    title={t("mySkills.repo.authorUpdateHint")}
+                  >
+                    {t("mySkills.repo.authorUpdate")}
+                  </button>
+                )}
+                {conflictIds.has(skill.id) && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
+                    className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[13px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+                    title={t("mySkills.needsAttentionHint")}
+                  >
+                    {t("mySkills.needsAttention")}
+                  </button>
+                )}
+                {badge && !showUpdatePill && (
+                  badge.others ? (
+                    <SameNameBadge
+                      label={badge.label}
+                      className={cn("text-[13px]", badge.className)}
+                      title={badge.title}
+                      others={sameNameOthers(badge.others)}
+                      onOpen={openSkillDetailById}
+                    />
+                  ) : (
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[13px] font-medium",
+                      badge.className
+                    )}
+                    title={badge.title}
+                  >
+                    {badge.label}
+                  </span>
+                  )
+                )}
+                {isMissingLocalSource && (
+                  <>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleRelinkSource(skill); }}
+                      disabled={updatingSkillId === skill.id}
+                      className="rounded-full border border-border-subtle px-2 py-0.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      {t("mySkills.updateActions.relink")}
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDetachSource(skill); }}
+                      disabled={updatingSkillId === skill.id}
+                      className="rounded-full border border-border-subtle px-2 py-0.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50"
+                    >
+                      {t("mySkills.updateActions.detachSource")}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <SkillTagEditor
+              className="mt-2"
+              tags={skill.tags}
+              allTags={allTags}
+              editing={tagEditSkillId === skill.id}
+              value={tagInput}
+              onValueChange={setTagInput}
+              onStartEditing={() => { setTagEditSkillId(skill.id); setTagInput(""); }}
+              onStopEditing={() => { setTagEditSkillId(null); setTagInput(""); }}
+              onAdd={(tag) => { void handleAddTag(skill, tag); }}
+              onRemove={(tag) => { void handleRemoveTag(skill, tag); }}
+              addButtonClassName="opacity-0 group-hover:opacity-100"
+            />
+          </div>
+
+          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-muted">
+                {sourceIcon(skill.source_type)}
+                {sourceTypeLabel(skill)}
+              </span>
+              {enabledInPreset && (
+                <>
+                  <span className="text-faint">·</span>
+                  <span className="truncate text-[12px] font-medium text-amber-600 dark:text-amber-400/80">
+                    {viewedPresetName}
+                  </span>
+                </>
+              )}
+            </div>
+            <SyncDots
+              className="shrink-0"
+              skill={skill}
+              tools={tools}
+              limit={6}
+              onToggle={
+                isMultiSelect
+                  ? undefined
+                  : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
+              }
+              pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
+            />
+          </div>
+        </div>
+        )}
+        </SortableSkillItem>
+      );
+    }
+
+    return (
+      <SortableSkillItem
+        key={skill.id}
+        id={skill.id}
+        disabled={!canDrag}
+        className={menuSkillId === skill.id ? "relative z-30" : undefined}
+        handleTitle={t("mySkills.dragToReorder")}
+        handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 active:cursor-grabbing"
+      >
+      {(dragHandle) => (
+      <div
+        className={cn(
+          "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+          !groupBySource && mySkillIds.has(skill.id) && "app-mine",
+          isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
+            isRepoMissingSkill(skill) && "opacity-60"
+        )}
+        onClick={() =>
+          isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
+        }
+      >
+        {deletingIds.has(skill.id) && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-surface/70 backdrop-blur-[1px]">
+            <Loader2 className="h-5 w-5 animate-spin text-muted" />
+          </div>
+        )}
+        {/* Same fixed slot as the grid card: status dot / drag handle / checkbox */}
+        <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+          {isMultiSelect ? (
+            selectedIds.has(skill.id)
+              ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
+              : <Square className="h-3.5 w-3.5 text-faint" />
+          ) : (
+            <>
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full transition-opacity",
+                  canDrag && "group-hover:opacity-0",
+                  enabledInPreset
+                    ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
+                    : "bg-surface-active"
+                )}
+                title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
+              />
+              {dragHandle}
+            </>
+          )}
+        </div>
+
+        <h3
+          className="w-[180px] shrink-0 truncate text-[14px] font-semibold text-secondary group-hover:text-primary"
+          title={displayName}
+        >
+          {displayName}
+        </h3>
+
+        <SkillSummaryLine skill={skill} className="min-w-0 flex-1 text-[13px] text-muted" />
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {skill.tags.map((tag) => (
+            <span
+              key={tag}
+              className={cn(
+                "inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium",
+                getTagColor(tag, allTags)
+              )}
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          {uncommittedIds.has(skill.id) && (
+            <button
+              onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+              className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+              title={t("mySkills.repo.uncommittedHint")}
+            >
+              {t("mySkills.repo.uncommitted")}
+            </button>
+          )}
+          {authorUpdateIds.has(skill.id) && (
+            <button
+              onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
+              className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[12px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
+              title={t("mySkills.repo.authorUpdateHint")}
+            >
+              {t("mySkills.repo.authorUpdate")}
+            </button>
+          )}
+          {conflictIds.has(skill.id) && (
+            <button
+              onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
+              className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+              title={t("mySkills.needsAttentionHint")}
+            >
+              {t("mySkills.needsAttention")}
+            </button>
+          )}
+          {hasUpdate && !isMultiSelect ? (
+            <button
+              onClick={(e) => { e.stopPropagation(); handleRefreshSkill(skill); }}
+              disabled={updatingSkillId === skill.id}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 outline-none transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-400"
+              title={refreshLabel(skill)}
+            >
+              <RotateCcw className={cn("h-2.5 w-2.5", updatingSkillId === skill.id && "animate-spin")} />
+              {t("mySkills.updateActions.update")}
+            </button>
+          ) : badge?.others ? (
+            <SameNameBadge
+              label={badge.label}
+              className={cn("text-[12px]", badge.className)}
+              title={badge.title}
+              others={sameNameOthers(badge.others)}
+              onOpen={openSkillDetailById}
+            />
+          ) : badge && (
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5 text-[12px] font-medium",
+                badge.className
+              )}
+              title={badge.title}
+            >
+              {badge.label}
+            </span>
+          )}
+          <SyncDots
+            skill={skill}
+            tools={tools}
+            limit={6}
+            size="sm"
+            onToggle={
+              isMultiSelect
+                ? undefined
+                : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
+            }
+            pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
+          />
+          <span className="inline-flex items-center gap-1 text-[13px] text-muted">
+            {sourceIcon(skill.source_type)}
+            {sourceTypeLabel(skill)}
+          </span>
+          {enabledInPreset && (
+            <span className="text-[13px] font-medium text-amber-600 dark:text-amber-400/80">
+              {viewedPresetName}
+            </span>
+          )}
+        </div>
+
+        {isMissingLocalSource && !isMultiSelect && (
+          <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+            <button
+              onClick={(e) => { e.stopPropagation(); handleRelinkSource(skill); }}
+              disabled={updatingSkillId === skill.id}
+              className="rounded-md px-2 py-0.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t("mySkills.updateActions.relink")}
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); handleDetachSource(skill); }}
+              disabled={updatingSkillId === skill.id}
+              className="rounded-md px-2 py-0.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50"
+            >
+              {t("mySkills.updateActions.detachSource")}
+            </button>
+          </div>
+        )}
+
+        {!isMultiSelect && (
+          <div className="flex shrink-0 items-center gap-2">
+            <CardActionMenu
+              label={t("mySkills.moreActions")}
+              onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
+              className={cn(
+                "transition-opacity",
+                menuSkillId === skill.id
+                  ? "opacity-100"
+                  : "opacity-0 group-hover:opacity-100"
+              )}
+              actions={skillMenuActions(skill)}
+            />
+            <ToggleSwitch
+              checked={enabledInPreset}
+              disabled={!viewedPreset}
+              onChange={() => handleTogglePreset(skill)}
+              title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
+            />
+          </div>
+        )}
+      </div>
+      )}
+      </SortableSkillItem>
+    );
+  };
+
   return (
     <div className="app-page">
       <div className="app-page-header pr-2 pb-1 flex items-center justify-between gap-3">
@@ -1750,509 +2254,25 @@ export function MySkills() {
                 : "flex flex-col gap-0.5"
             )}
           >
-          {sourceRows.map((row) => {
-            if (row.kind === "group") {
-              const label = row.label || t("mySkills.sourcePicker.unknownSource");
-              const mine = row.skills.length > 0 && row.skills.every((skill) => mySkillIds.has(skill.id));
-              const header = (
-                <>
-                  {row.expanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">{label}</span>
-                  <span className="shrink-0 text-[11px] font-medium text-faint">
-                    {row.skills.length}
-                  </span>
-                  {mine && row.depth === 0 && (
-                    <span className="shrink-0 rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
-                      {t("gitRepos.mine")}
-                    </span>
-                  )}
-                </>
-              );
-              const layout =
-                "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-[12px] font-semibold text-muted";
-
-              return (
-                <div
-                  key={`group-${row.key}`}
-                  data-testid="source-header"
-                  className={cn(
-                    "flex items-center gap-2",
-                    viewMode === "grid" && "col-span-full",
-                    mine && "app-mine rounded-lg pr-1"
-                  )}
-                  // A folder sits under its repo, one step in per level.
-                  style={row.depth > 0 ? { paddingLeft: `${row.depth * 16}px` } : undefined}
-                >
-                  {/* A search forces every source open, so folding is not
-                      available and a toggle would be a button that cannot do
-                      anything. It is a plain row until the query is cleared. */}
-                  {row.collapsible ? (
-                    <button
-                      onClick={() =>
-                        setGroupOpen((prev) => ({ ...prev, [row.key]: !row.expanded }))
-                      }
-                      aria-expanded={row.expanded}
-                      className={cn(layout, "transition-colors hover:bg-surface-hover hover:text-secondary")}
-                    >
-                      {header}
-                    </button>
-                  ) : (
-                    <div className={layout}>{header}</div>
-                  )}
-                  {viewedPreset && (() => {
-                    const on = row.skills.filter((skill) => skill.preset_ids.includes(viewedPreset.id)).length;
-                    const allOn = on === row.skills.length;
-                    return (
-                      <ToggleSwitch
-                        checked={allOn}
-                        mixed={on > 0 && !allOn}
-                        loading={groupToggling === row.key}
-                        disabled={(groupToggling !== null && groupToggling !== row.key) || batchToggling}
-                        onChange={() => void handleToggleGroup(row.key, row.skills)}
-                        title={allOn ? t("mySkills.groupToggle.disableAll") : t("mySkills.groupToggle.enableAll")}
-                        className="mr-1"
-                      />
-                    );
-                  })()}
-                </div>
-              );
-            }
-
-            const skill = row.skill;
-            const enabledInPreset = viewedPreset
-              ? skill.preset_ids.includes(viewedPreset.id)
-              : false;
-            const badge = statusBadge(skill);
-            const hasUpdate =
-              skill.update_status === "update_available" && canRefresh(skill);
-            // The header pill is hidden in multi-select, so the body badge has to
-            // take over — otherwise the update state vanishes entirely.
-            const showUpdatePill = hasUpdate && !isMultiSelect;
-            const isMissingLocalSource =
-              skill.update_status === "source_missing"
-              && (skill.source_type === "local" || skill.source_type === "import");
-            const displayName = skillDisplayNames.get(skill.id) || skill.name;
-
-            if (viewMode === "grid") {
-              return (
-                <SortableSkillItem
-                  key={skill.id}
-                  id={skill.id}
-                  disabled={!canDrag}
-                  className={
-                    tagEditSkillId === skill.id || menuSkillId === skill.id
-                      ? "relative z-30"
-                      : undefined
-                  }
-                  handleTitle={t("mySkills.dragToReorder")}
-                  handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 active:cursor-grabbing"
-                >
-                {(dragHandle) => (
-                <div
-                  className={cn(
-                    "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
-                    mySkillIds.has(skill.id) && "app-mine",
-                    isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
-                    isRepoMissingSkill(skill) && "opacity-60"
-                  )}
-                  onClick={() =>
-                    isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
-                  }
-                >
-                  {deletingIds.has(skill.id) && (
-                    <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-surface/70 backdrop-blur-[1px]">
-                      <Loader2 className="h-5 w-5 animate-spin text-muted" />
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-1.5">
-                    {/* Fixed-width slot: status dot / drag handle on hover / checkbox in multi-select */}
-                    <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-                      {isMultiSelect ? (
-                        selectedIds.has(skill.id)
-                          ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
-                          : <Square className="h-3.5 w-3.5 text-faint" />
-                      ) : (
-                        <>
-                          <span
-                            className={cn(
-                              "h-2 w-2 rounded-full transition-opacity",
-                              canDrag && "group-hover:opacity-0",
-                              enabledInPreset
-                                ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
-                                : "bg-surface-active"
-                            )}
-                            title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
-                          />
-                          {dragHandle}
-                        </>
-                      )}
-                    </div>
-                    <h3
-                      className="flex-1 truncate text-[14px] font-semibold text-primary group-hover:text-accent-light"
-                      title={displayName}
-                    >
-                      {displayName}
-                    </h3>
-                    {showUpdatePill && (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleRefreshSkill(skill); }}
-                        disabled={updatingSkillId === skill.id}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 outline-none transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-400"
-                        title={refreshLabel(skill)}
-                      >
-                        <RotateCcw className={cn("h-2.5 w-2.5", updatingSkillId === skill.id && "animate-spin")} />
-                        {t("mySkills.updateActions.update")}
-                      </button>
-                    )}
-                    {!isMultiSelect && (
-                      <>
-                        <CardActionMenu
-                          label={t("mySkills.moreActions")}
-                          onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
-                          className={cn(
-                            "transition-opacity",
-                            menuSkillId === skill.id
-                              ? "opacity-100"
-                              : "opacity-0 group-hover:opacity-100"
-                          )}
-                          actions={skillMenuActions(skill)}
-                        />
-                        <ToggleSwitch
-                          checked={enabledInPreset}
-                          disabled={!viewedPreset}
-                          onChange={() => handleTogglePreset(skill)}
-                          title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
-                        />
-                      </>
-                    )}
-                  </div>
-
-                  <div className="px-3.5 pb-3">
-                    <SkillSummaryLine skill={skill} className="text-[13px] leading-[18px] text-muted" />
-                    {((badge && !showUpdatePill) ||
-                      conflictIds.has(skill.id) ||
-                      uncommittedIds.has(skill.id) ||
-                      authorUpdateIds.has(skill.id)) && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        {uncommittedIds.has(skill.id) && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
-                            className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[13px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
-                            title={t("mySkills.repo.uncommittedHint")}
-                          >
-                            {t("mySkills.repo.uncommitted")}
-                          </button>
-                        )}
-                        {authorUpdateIds.has(skill.id) && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
-                            className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[13px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
-                            title={t("mySkills.repo.authorUpdateHint")}
-                          >
-                            {t("mySkills.repo.authorUpdate")}
-                          </button>
-                        )}
-                        {conflictIds.has(skill.id) && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
-                            className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[13px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
-                            title={t("mySkills.needsAttentionHint")}
-                          >
-                            {t("mySkills.needsAttention")}
-                          </button>
-                        )}
-                        {badge && !showUpdatePill && (
-                          badge.others ? (
-                            <SameNameBadge
-                              label={badge.label}
-                              className={cn("text-[13px]", badge.className)}
-                              title={badge.title}
-                              others={sameNameOthers(badge.others)}
-                              onOpen={openSkillDetailById}
-                            />
-                          ) : (
-                          <span
-                            className={cn(
-                              "rounded-full px-2 py-0.5 text-[13px] font-medium",
-                              badge.className
-                            )}
-                            title={badge.title}
-                          >
-                            {badge.label}
-                          </span>
-                          )
-                        )}
-                        {isMissingLocalSource && (
-                          <>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleRelinkSource(skill); }}
-                              disabled={updatingSkillId === skill.id}
-                              className="rounded-full border border-border-subtle px-2 py-0.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
-                            >
-                              {t("mySkills.updateActions.relink")}
-                            </button>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleDetachSource(skill); }}
-                              disabled={updatingSkillId === skill.id}
-                              className="rounded-full border border-border-subtle px-2 py-0.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50"
-                            >
-                              {t("mySkills.updateActions.detachSource")}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <SkillTagEditor
-                      className="mt-2"
-                      tags={skill.tags}
-                      allTags={allTags}
-                      editing={tagEditSkillId === skill.id}
-                      value={tagInput}
-                      onValueChange={setTagInput}
-                      onStartEditing={() => { setTagEditSkillId(skill.id); setTagInput(""); }}
-                      onStopEditing={() => { setTagEditSkillId(null); setTagInput(""); }}
-                      onAdd={(tag) => { void handleAddTag(skill, tag); }}
-                      onRemove={(tag) => { void handleRemoveTag(skill, tag); }}
-                      addButtonClassName="opacity-0 group-hover:opacity-100"
-                    />
-                  </div>
-
-                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-muted">
-                        {sourceIcon(skill.source_type)}
-                        {sourceTypeLabel(skill)}
-                      </span>
-                      {enabledInPreset && (
-                        <>
-                          <span className="text-faint">·</span>
-                          <span className="truncate text-[12px] font-medium text-amber-600 dark:text-amber-400/80">
-                            {viewedPresetName}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <SyncDots
-                      className="shrink-0"
-                      skill={skill}
-                      tools={tools}
-                      limit={6}
-                      onToggle={
-                        isMultiSelect
-                          ? undefined
-                          : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
-                      }
-                      pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
-                    />
-                  </div>
-                </div>
-                )}
-                </SortableSkillItem>
-              );
-            }
-
-            return (
-              <SortableSkillItem
-                key={skill.id}
-                id={skill.id}
-                disabled={!canDrag}
-                className={menuSkillId === skill.id ? "relative z-30" : undefined}
-                handleTitle={t("mySkills.dragToReorder")}
-                handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 active:cursor-grabbing"
-              >
-              {(dragHandle) => (
+          {segmentMyRepos(sourceRows, mySkillIds).map((segment) =>
+            segment.mine ? (
+              // One of my clones: its header, folders and skills on one block.
               <div
+                key={`mine-${segment.key}`}
+                data-testid="my-repo"
                 className={cn(
-                  "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
-                  mySkillIds.has(skill.id) && "app-mine",
-                  isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40",
-                    isRepoMissingSkill(skill) && "opacity-60"
+                  "app-mine rounded-xl py-1.5 pl-3 pr-1.5",
+                  viewMode === "grid"
+                    ? "col-span-full grid grid-cols-2 gap-3 lg:grid-cols-3"
+                    : "flex flex-col gap-0.5"
                 )}
-                onClick={() =>
-                  isMultiSelect ? toggleSelect(skill.id) : openSkillDetailById(skill.id)
-                }
               >
-                {deletingIds.has(skill.id) && (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-surface/70 backdrop-blur-[1px]">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted" />
-                  </div>
-                )}
-                {/* Same fixed slot as the grid card: status dot / drag handle / checkbox */}
-                <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-                  {isMultiSelect ? (
-                    selectedIds.has(skill.id)
-                      ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
-                      : <Square className="h-3.5 w-3.5 text-faint" />
-                  ) : (
-                    <>
-                      <span
-                        className={cn(
-                          "h-2 w-2 rounded-full transition-opacity",
-                          canDrag && "group-hover:opacity-0",
-                          enabledInPreset
-                            ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
-                            : "bg-surface-active"
-                        )}
-                        title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
-                      />
-                      {dragHandle}
-                    </>
-                  )}
-                </div>
-
-                <h3
-                  className="w-[180px] shrink-0 truncate text-[14px] font-semibold text-secondary group-hover:text-primary"
-                  title={displayName}
-                >
-                  {displayName}
-                </h3>
-
-                <SkillSummaryLine skill={skill} className="min-w-0 flex-1 text-[13px] text-muted" />
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {skill.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className={cn(
-                        "inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium",
-                        getTagColor(tag, allTags)
-                      )}
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2.5">
-                  {uncommittedIds.has(skill.id) && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
-                      className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
-                      title={t("mySkills.repo.uncommittedHint")}
-                    >
-                      {t("mySkills.repo.uncommitted")}
-                    </button>
-                  )}
-                  {authorUpdateIds.has(skill.id) && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); navigate("/git-repos"); }}
-                      className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[12px] font-medium text-sky-700 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
-                      title={t("mySkills.repo.authorUpdateHint")}
-                    >
-                      {t("mySkills.repo.authorUpdate")}
-                    </button>
-                  )}
-                  {conflictIds.has(skill.id) && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
-                      className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[12px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
-                      title={t("mySkills.needsAttentionHint")}
-                    >
-                      {t("mySkills.needsAttention")}
-                    </button>
-                  )}
-                  {hasUpdate && !isMultiSelect ? (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleRefreshSkill(skill); }}
-                      disabled={updatingSkillId === skill.id}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 outline-none transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-400"
-                      title={refreshLabel(skill)}
-                    >
-                      <RotateCcw className={cn("h-2.5 w-2.5", updatingSkillId === skill.id && "animate-spin")} />
-                      {t("mySkills.updateActions.update")}
-                    </button>
-                  ) : badge?.others ? (
-                    <SameNameBadge
-                      label={badge.label}
-                      className={cn("text-[12px]", badge.className)}
-                      title={badge.title}
-                      others={sameNameOthers(badge.others)}
-                      onOpen={openSkillDetailById}
-                    />
-                  ) : badge && (
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[12px] font-medium",
-                        badge.className
-                      )}
-                      title={badge.title}
-                    >
-                      {badge.label}
-                    </span>
-                  )}
-                  <SyncDots
-                    skill={skill}
-                    tools={tools}
-                    limit={6}
-                    size="sm"
-                    onToggle={
-                      isMultiSelect
-                        ? undefined
-                        : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
-                    }
-                    pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
-                  />
-                  <span className="inline-flex items-center gap-1 text-[13px] text-muted">
-                    {sourceIcon(skill.source_type)}
-                    {sourceTypeLabel(skill)}
-                  </span>
-                  {enabledInPreset && (
-                    <span className="text-[13px] font-medium text-amber-600 dark:text-amber-400/80">
-                      {viewedPresetName}
-                    </span>
-                  )}
-                </div>
-
-                {isMissingLocalSource && !isMultiSelect && (
-                  <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleRelinkSource(skill); }}
-                      disabled={updatingSkillId === skill.id}
-                      className="rounded-md px-2 py-0.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
-                    >
-                      {t("mySkills.updateActions.relink")}
-                    </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleDetachSource(skill); }}
-                      disabled={updatingSkillId === skill.id}
-                      className="rounded-md px-2 py-0.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-hover hover:text-secondary disabled:opacity-50"
-                    >
-                      {t("mySkills.updateActions.detachSource")}
-                    </button>
-                  </div>
-                )}
-
-                {!isMultiSelect && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    <CardActionMenu
-                      label={t("mySkills.moreActions")}
-                      onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
-                      className={cn(
-                        "transition-opacity",
-                        menuSkillId === skill.id
-                          ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-100"
-                      )}
-                      actions={skillMenuActions(skill)}
-                    />
-                    <ToggleSwitch
-                      checked={enabledInPreset}
-                      disabled={!viewedPreset}
-                      onChange={() => handleTogglePreset(skill)}
-                      title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
-                    />
-                  </div>
-                )}
+                {segment.rows.map(renderSourceRow)}
               </div>
-              )}
-              </SortableSkillItem>
-            );
-          })}
+            ) : (
+              segment.rows.map(renderSourceRow)
+            )
+          )}
         </div>
           </SortableContext>
         </DndContext>
