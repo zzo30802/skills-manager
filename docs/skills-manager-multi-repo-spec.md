@@ -621,6 +621,7 @@ npm run test
 - 非 `repo` 的 skill（特別是 `local`、`import`）不用備份就沒有版控；自己寫或改過的 skill 建議搬進自己的 git repo。
 - Preset 只影響全域 agent 資料夾，不影響專案；專案的部署在專案頁另外管理。
 - Cursor 也會讀 `.claude/skills`、`.codex/skills` 和 `.agents/skills`；同一個 skill 部署給多個 Agent 可能重複出現，部署後在 Cursor 用 `/` 確認。
+- 【已確認 2026-12-19】拿掉首頁的「讓你的 Agent 管理 Skill」：卡片、`skills/manage-skills` 和 App 啟動時複製到 `~/.skills-manager/bin` 的 CLI。原因：平常都在 App 操作；這份 skill 是原作者的版本，不知道 fork 加的 clone、Git Repo 頁、筆記和同名規則。新版啟動時只刪 App 自己放的檔案（`skills-manager-cli`、`.version`、`.skills-manager-cli.staged`），`bin/` 空了才一起刪。CLI 本身還在 App 裡（`skills-manager.app/Contents/MacOS/skills-manager-cli`）。
 
 ## 11. 需要我手動檢查的清單（Claude Code 不要代勾）
 
@@ -691,6 +692,7 @@ npm run test
 - [ ] 在詳情的「筆記」寫筆記並儲存，重開 App 後還在；`~/.skills-manager/skills/.skills-manager/notes/` 有對應的 `.md`。
 - [ ] 卡片和列表顯示筆記的第一行；搜尋筆記裡的字找得到這個 skill。
 - [ ] 有筆記的 skill 被「更新」改到後，筆記上方出現「寫完筆記後 skill 有更新」，卡片的筆記圖示變黃；按「仍然正確」後消失。
+- [ ] 新版開過一次後，`~/.skills-manager/bin/` 不見了，首頁沒有「讓你的 Agent 管理 Skill」卡片。
 
 ### 換成正式資料之前
 
