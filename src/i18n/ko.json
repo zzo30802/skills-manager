@@ -80,18 +80,6 @@
     "installNew": "새 스킬 설치",
     "recentActivity": "최근 활동"
   },
-  "agentControl": {
-    "title": "에이전트가 스킬을 관리하도록 하기",
-    "body": "Claude Code, Codex 등이 스킬을 직접 설치하고 배포하게 할 수 있습니다. 출처와 배포 상태는 계속 여기에서 기록됩니다.",
-    "cta": "설정",
-    "pickAgents": "이 작업을 허용할 에이전트",
-    "confirm": "{{count}}개에 사용 설정",
-    "confirmEmpty": "에이전트 선택",
-    "dismiss": "다시 표시하지 않기",
-    "done": "이제 에이전트 {{count}}개가 스킬을 관리할 수 있습니다",
-    "errorNotFound": "관리 스킬은 설치되었지만 라이브러리에서 찾을 수 없습니다.",
-    "errorGeneric": "설정하지 못했습니다."
-  },
   "backup": {
     "title": "백업",
     "subtitle": "한 번만 연결하면 스킬 라이브러리를 한곳에서 백업하고 복원합니다.",

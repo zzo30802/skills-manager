@@ -33,10 +33,6 @@
 </p>
 
 <p align="center">
-  <a href="https://skills.sh/xingkongliang/skills-manager"><img src="https://skills.sh/b/xingkongliang/skills-manager" alt="manage-skills on skills.sh" /></a>
-</p>
-
-<p align="center">
   <img src="assets/demo/library.png" width="800" alt="Skills Manager Library" />
 </p>
 
@@ -66,7 +62,6 @@
 
 - **Unified skill library** — Install skills from Git repos, local folders, `.zip` / `.skill` archives, or the [skills.sh](https://skills.sh) marketplace. Everything goes into one central repo, which defaults to `~/.skills-manager` and can be customized in **Settings**.
 - **Marketplace** — Browse popular skills from the marketplace and find them with keyword search.
-- **Your agents can manage skills** — Claude Code, Codex, Cursor and the rest can install a skill, deploy it to another agent, or report what is where, by driving Skills Manager instead of writing into an agent's folder behind its back — so sources, presets, update tracking and per-agent state stay intact. The Dashboard sets this up in one click; see [Let your agents manage skills](#let-your-agents-manage-skills).
 - **Presets** — Group skills into named presets. In any workspace, click a preset pill to instantly activate or deactivate all its skills for the current agent scope. Applying a preset is a one-time copy, not a live sync. The sidebar lists all presets for quick access.
 - **Global Workspace** — Each agent gets its own page listing every skill in its global folder — including ones installed outside Skills Manager — so the view always reflects what the agent actually sees. Add or remove skills per agent, or use the All Agents overview to manage every installed agent at once.
 - **Project Workspaces** — View and manage project-local skill folders for supported agents, compare them with your central library, and sync changes in either direction. Supports nested skill directories and per-agent assignment when exporting.
@@ -116,18 +111,6 @@ Every installer ships the CLI inside the app — see [Where the binary lives](#w
 4. To manage project-local skills, open a **Project Workspace** and use the same preset pills or the **+ Add Skills** picker with its multi-agent target selector.
 5. Configure agent paths, custom tools, theme, language, proxy, and Git preferences in **Settings**.
 6. If you want history or multi-machine sync, open **Backup** in the sidebar and click **Sign in with GitHub** — backup and cross-device sync run automatically from then on.
-
-## Let your agents manage skills
-
-Claude Code, Codex, Cursor and the rest can install a skill, deploy it to another agent, or report what is where — by driving Skills Manager rather than writing into an agent's folder behind its back. That is what keeps source metadata, preset membership, update tracking and cross-agent deployment state intact.
-
-The Dashboard offers a one-time setup: pick the agents that should be able to do it, and the app installs the [`manage-skills`](skills/manage-skills/SKILL.md) skill and deploys it to exactly those. Afterwards it is an ordinary library skill — adding or removing an agent is the agent badge row on its own card. No PATH setup is involved: the app publishes a copy of its CLI where agents look for it.
-
-It is also an ordinary published skill, so it can be installed without the app:
-
-```bash
-npx skills add xingkongliang/skills-manager
-```
 
 ## Backup & Multi-Device Sync
 
@@ -249,9 +232,9 @@ skills-manager-cli skills deploy my-skill --agent hermes-work
 
 #### Where the binary lives
 
-At startup the app publishes a copy of its own CLI to `~/.skills-manager/bin/skills-manager-cli`, always matching the running app, so agents can find it without anything on your PATH. A `.version` stamp beside it is written only after the copy is verified and removed before each republish, so a copy that failed — a binary held open on Windows, say — is never presented as usable.
+The CLI ships inside the app — on macOS, `skills-manager.app/Contents/MacOS/skills-manager-cli`. The app puts no copy anywhere else (earlier versions kept one in `~/.skills-manager/bin`; the app now removes it at startup).
 
-Putting the CLI on your *own* PATH, for typing commands yourself, is separate:
+To type commands yourself, put the CLI on your PATH:
 
 ```bash
 npm run cli:install

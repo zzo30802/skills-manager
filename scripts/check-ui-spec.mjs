@@ -10,7 +10,6 @@ import path from 'node:path';
 // fallback needs a glyph smaller than the type scale.
 const AGENT_ICON_CELLS = new Set([
   'src/components/AddSkillsSheet.tsx',
-  'src/components/AgentControlSetupCard.tsx',
   'src/components/AddToRepoDialog.tsx',
   'src/components/AgentToggleSection.tsx',
   'src/components/BatchSyncAgentDialog.tsx',

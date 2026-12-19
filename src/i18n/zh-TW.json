@@ -81,18 +81,6 @@
     "installNew": "安裝新 Skill",
     "recentActivity": "近期動態"
   },
-  "agentControl": {
-    "title": "讓你的 Agent 管理 Skill",
-    "body": "讓 Claude Code、Codex 等直接替你安裝和部署 Skill，來源與部署狀態仍由 Skills Manager 記錄。",
-    "cta": "去啟用",
-    "pickAgents": "讓哪些 Agent 可以這麼做",
-    "confirm": "為 {{count}} 個啟用",
-    "confirmEmpty": "選擇 Agent",
-    "dismiss": "不再提示",
-    "done": "{{count}} 個 Agent 現在可以管理你的 Skill 了",
-    "errorNotFound": "管理 Skill 已安裝，但在技能庫裡找不到它。",
-    "errorGeneric": "啟用失敗。"
-  },
   "backup": {
     "title": "備份",
     "subtitle": "連接一次後，就可以在一個頁面完成備份、還原和斷開。",

@@ -80,18 +80,6 @@
     "installNew": "Instalar nuevos skills",
     "recentActivity": "Actividad reciente"
   },
-  "agentControl": {
-    "title": "Deja que tus agentes gestionen los skills",
-    "body": "Deja que Claude Code, Codex y otros instalen e implementen skills por ti, con orígenes y estado de implementación aún registrados aquí.",
-    "cta": "Configurar",
-    "pickAgents": "Qué agentes deberían poder hacerlo",
-    "confirm": "Habilitar para {{count}}",
-    "confirmEmpty": "Elige agentes",
-    "dismiss": "No mostrar esto de nuevo",
-    "done": "{{count}} agente(s) ya pueden gestionar tus skills",
-    "errorNotFound": "El skill de gestión se instaló pero no se encontró en la biblioteca.",
-    "errorGeneric": "No se pudo configurar esto."
-  },
   "backup": {
     "actions": {
       "backupAgain": "Hacer otra copia",
